@@ -192,6 +192,12 @@ export async function submitRentalProperty(payload: RentalSubmissionPayload): Pr
     const finalArea = (payload.property.area && payload.property.area.trim()) || payload.provider.location || 'Local Area';
     const finalCity = (payload.property.city && payload.property.city.trim()) || 'Coimbatore';
     const finalState = (payload.property.state && payload.property.state.trim()) || 'Tamil Nadu';
+    const rawFullAddress = (payload.property as { fullAddress?: string }).fullAddress?.trim();
+    const resolvedFullAddress =
+      rawFullAddress ||
+      [finalArea, finalCity, finalState, payload.property.pincode?.trim()]
+        .filter(Boolean)
+        .join(', ');
 
     const leasePayload = {
       propertyCategory: 'Residential',
@@ -201,6 +207,8 @@ export async function submitRentalProperty(payload: RentalSubmissionPayload): Pr
       area: finalArea,
       city: finalCity,
       state: finalState,
+      fullAddress: resolvedFullAddress,
+      address: resolvedFullAddress,
       pincode: payload.property.pincode ? payload.property.pincode.trim() : '',
       landmark: '',
       areaSqft: payload.property.areaSqft ? Number(payload.property.areaSqft) : null,
@@ -225,12 +233,25 @@ export async function submitRentalProperty(payload: RentalSubmissionPayload): Pr
         area: finalArea,
         city: finalCity,
         state: finalState,
+        fullAddress: resolvedFullAddress,
+        address: resolvedFullAddress,
+        ownerAuthorityConfirmed: true,
       },
     };
 
     const res = await postPropertySubmission('/lease/submit', leasePayload);
     return res;
   } else {
+    const finalArea = (payload.property.area && payload.property.area.trim()) || payload.provider.location || 'Local Area';
+    const finalCity = (payload.property.city && payload.property.city.trim()) || 'Coimbatore';
+    const finalState = (payload.property.state && payload.property.state.trim()) || 'Tamil Nadu';
+    const rawFullAddress = (payload.property as { fullAddress?: string }).fullAddress?.trim();
+    const resolvedFullAddress =
+      rawFullAddress ||
+      [finalArea, finalCity, finalState, payload.property.pincode?.trim()]
+        .filter(Boolean)
+        .join(', ');
+
     // Schema matches POST /api/rent/submit with nested provider
     const rentPayload = {
       provider: {
@@ -248,9 +269,11 @@ export async function submitRentalProperty(payload: RentalSubmissionPayload): Pr
         furnishingType: payload.property.furnishingType,
         aboutProperty: payload.property.aboutProperty,
         description: payload.property.description,
-        area: (payload.property.area && payload.property.area.trim()) || payload.provider.location || 'Local Area',
-        city: (payload.property.city && payload.property.city.trim()) || 'Coimbatore',
-        state: (payload.property.state && payload.property.state.trim()) || 'Tamil Nadu',
+        area: finalArea,
+        city: finalCity,
+        state: finalState,
+        fullAddress: resolvedFullAddress,
+        address: resolvedFullAddress,
         pincode: payload.property.pincode ? payload.property.pincode.trim() : '',
         preferredFor: payload.property.preferredFor,
         amenities: payload.property.amenities,

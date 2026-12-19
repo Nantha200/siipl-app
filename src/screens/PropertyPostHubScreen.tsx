@@ -20,12 +20,8 @@ export function PropertyPostHubScreen() {
   }, []);
 
   const handleNavigateSubmit = (target: 'RentalSubmit' | 'SellProperty') => {
-    // Customers may submit sale listings; rent and lease listings remain owner-only.
-    if (
-      !sessionStore.isAuthenticated() ||
-      (target === 'RentalSubmit' && !sessionStore.isOwnerAuthenticated())
-    ) {
-      nav.navigate('OwnerLogin', { returnScreen: target });
+    if (!sessionStore.isAuthenticated()) {
+      nav.navigate('AuthPortal', { role: 'USER', initialTab: 'login' });
       return;
     }
     nav.navigate(target);
@@ -90,7 +86,7 @@ export function PropertyPostHubScreen() {
                 Listing as a Customer
               </AppText>
               <AppText variant="caption" color={colors.muted}>
-                You can submit a property for sale. Our team will verify ownership before publishing.
+                You can submit a property for rent or lease. Our team will verify ownership before publishing.
               </AppText>
             </View>
           </View>
@@ -185,62 +181,6 @@ export function PropertyPostHubScreen() {
           onPress={() => handleNavigateSubmit('RentalSubmit')}
         />
       </Card>
-
-      {/* Option 2: Sell Property */}
-      <Card style={styles.card} onPress={() => handleNavigateSubmit('SellProperty')}>
-        <View style={styles.cardTopRow}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.softBg }]}>
-            <Icon name="building" size={24} color={colors.ink} />
-          </View>
-          <View style={styles.tagWrap}>
-            <View style={styles.sellTag}>
-              <AppText variant="caption" color={colors.ink} style={styles.sellTagText}>
-                DIRECT BUYERS
-              </AppText>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.titleArea}>
-          <AppText variant="subheading" color={colors.ink} style={styles.cardTitle}>
-            Sell Your Property
-          </AppText>
-          <AppText variant="caption" color={colors.muted} style={styles.categorySub}>
-            RESIDENTIAL PLOTS • HOUSES • VILLAS
-          </AppText>
-        </View>
-
-        <AppText variant="body" color={colors.body} style={styles.desc}>
-          Sell your land parcel, residential layout plot, or completed house directly to verified buyers across Bengaluru and Coimbatore with complete transaction transparency.
-        </AppText>
-
-        <View style={styles.benefitList}>
-          <View style={styles.benefitItem}>
-            <View style={styles.benefitCheckCircle}>
-              <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
-            </View>
-            <AppText variant="caption" color={colors.body} style={styles.benefitText}>
-              Direct marketing to active property investors
-            </AppText>
-          </View>
-          <View style={styles.benefitItem}>
-            <View style={styles.benefitCheckCircle}>
-              <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
-            </View>
-            <AppText variant="caption" color={colors.body} style={styles.benefitText}>
-              Legal documentation &amp; mutation guidance
-            </AppText>
-          </View>
-        </View>
-
-        <Button
-          label="Post Property for Sale"
-          variant="secondary"
-          style={styles.actionBtn}
-          onPress={() => handleNavigateSubmit('SellProperty')}
-        />
-      </Card>
-
 
       {/* Trust & Verification Guarantee Banner */}
       <View style={styles.noticeBox}>

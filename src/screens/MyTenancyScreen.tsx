@@ -4,12 +4,14 @@ import {
   AppState,
   Alert,
   Image,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -144,9 +146,6 @@ const PORTAL_SECTIONS: Array<{
   { id: 'AGREEMENTS', title: 'Agreements', shortTitle: 'Agreements', icon: 'check' },
   { id: 'PAYMENTS', title: 'Payments & Rent', shortTitle: 'Payments', icon: 'creditCard' },
   { id: 'PROGRESS', title: 'Move-In & Keys', shortTitle: 'Move-In', icon: 'key' },
-  { id: 'MAINTENANCE', title: 'Maintenance', shortTitle: 'Maintenance', icon: 'tool' },
-  { id: 'RENEWAL', title: 'Lease Renewal', shortTitle: 'Renewal', icon: 'calendar' },
-  { id: 'VACATE', title: 'Notice to Vacate', shortTitle: 'Vacate', icon: 'send' },
   { id: 'SETTINGS', title: 'Account Settings', shortTitle: 'Account', icon: 'user' },
 ];
 
@@ -2321,11 +2320,26 @@ export function MyTenancyScreen() {
   const occupantsDisplay =
     adultsCount + childrenCount > 0 ? `${adultsCount + childrenCount} Guests` : '—';
 
-  const summaryRecHub = kycSummary && isRecord(unwrap(kycSummary)) ? (unwrap(kycSummary) as DataRecord) : {};
-  const overallKycStatusHub = (getKycSummaryStatus(summaryRecHub) ?? '').toUpperCase();
-  const kycCompletedHub =
-    applicationApproved &&
-    (overallKycStatusHub === 'VERIFIED' || overallKycStatusHub === 'APPROVED' || overallKycStatusHub === 'COMPLETED');
+  const trackerStepsHub = Array.isArray(trackerRecord?.steps)
+    ? (trackerRecord.steps as DataRecord[])
+    : [];
+  const isTrackerStepDone = (stepKey: string): boolean =>
+    trackerStepsHub.some(stepRec => {
+      const name = String(getValue(stepRec, ['step', 'key', 'name', 'stage']) ?? '').toUpperCase();
+      if (name !== stepKey) return false;
+      if (stepRec.completed === true) return true;
+      const st = String(getValue(stepRec, ['status', 'state']) ?? '').toUpperCase();
+      return ['COMPLETED', 'VERIFIED', 'APPROVED', 'DONE'].includes(st);
+    });
+  const trackerCurrentStageHub = String(
+    getValue(trackerRecord ?? {}, ['currentStage', 'stage']) ?? onboardingStatus ?? '',
+  ).toUpperCase();
+  const trackerMoveInRecHub = isRecord(trackerRecord?.moveIn)
+    ? (trackerRecord.moveIn as DataRecord)
+    : null;
+  const trackerMoveInStatusHub = String(
+    trackerMoveInRecHub ? getValue(trackerMoveInRecHub, ['status', 'stage']) ?? '' : '',
+  ).toUpperCase();
 
   const rawAgreementsHub = toRecords(agreements, ['agreements', 'items', 'content']);
   const agreementsWithStatusHub = rawAgreementsHub.map(rec => {
@@ -2335,7 +2349,8 @@ export function MyTenancyScreen() {
     return { ...rec, ...stRec };
   });
   const agreementsCompletedHub =
-    agreementsWithStatusHub.length > 0 && areActiveAgreementsAcknowledged(agreementsWithStatusHub);
+    (agreementsWithStatusHub.length > 0 && areActiveAgreementsAcknowledged(agreementsWithStatusHub)) ||
+    isTrackerStepDone('AGREEMENT');
   const agreementsActionNeededHub = agreementsWithStatusHub.some(rec => {
     const st = extractTenantAgreementStatus(rec);
     return ['AVAILABLE_TO_USER', 'USER_DRAFT', 'CORRECTION_REQUIRED', 'VERIFIED'].includes(st);
@@ -2344,6 +2359,8 @@ export function MyTenancyScreen() {
   const paidStatusesHub = new Set(['PAID', 'CLEARED', 'COMPLETED', 'SETTLED', 'COLLECTED']);
   const paymentsSettledHub =
     Boolean(paymentsSummary?.paymentComplete || paymentsSummary?.depositPaid || paymentsSummary?.leasePaid) ||
+    isTrackerStepDone('PAYMENTS') ||
+    ['MOVE_IN', 'ONBOARDED', 'COMPLETED'].includes(trackerCurrentStageHub) ||
     (tenantPayments.length > 0 && tenantPayments.every(p => paidStatusesHub.has(p.status.toUpperCase())));
   const duePaymentsCountHub =
     tenantPayments.filter(p => !paidStatusesHub.has(p.status.toUpperCase()) && p.status.toUpperCase() !== 'REFUNDED').length +
@@ -2354,15 +2371,48 @@ export function MyTenancyScreen() {
       String(h.status ?? '').toUpperCase(),
     ),
   ).length;
+  const handoverCompletedHub = keyHandovers.some(h =>
+    ['ACKNOWLEDGED', 'CONFIRMED', 'COMPLETED', 'HANDED_OVER'].includes(
+      String(h.status ?? '').toUpperCase(),
+    ),
+  );
   const moveInStageStrHub = String(
     moveInStage?.stage ||
       moveInStage?.status ||
-      getValue(trackerRecord ?? {}, ['currentStage', 'stage']) ||
-      onboardingStatus ||
+      trackerMoveInStatusHub ||
+      trackerCurrentStageHub ||
       '',
   ).toUpperCase();
   const moveInCompletedHub =
-    moveInStageStrHub.includes('COMPLETED') || moveInStageStrHub === 'READY_FOR_MOVE_IN';
+    moveInStageStrHub.includes('COMPLETED') ||
+    moveInStageStrHub === 'ONBOARDED' ||
+    moveInStageStrHub === 'READY_FOR_MOVE_IN' ||
+    trackerMoveInStatusHub.includes('COMPLETED') ||
+    isTrackerStepDone('MOVE_IN') ||
+    handoverCompletedHub;
+
+  const summaryRecHub = kycSummary && isRecord(unwrap(kycSummary)) ? (unwrap(kycSummary) as DataRecord) : {};
+  const overallKycStatusHub = (getKycSummaryStatus(summaryRecHub) ?? '').toUpperCase();
+  const allDocsVerifiedHub =
+    documentRecords.length > 0 &&
+    openKycRequests.length === 0 &&
+    documentRecords.every(d =>
+      ['VERIFIED', 'APPROVED'].includes(
+        String(getValue(d, ['status', 'verificationStatus']) ?? '').toUpperCase(),
+      ),
+    );
+  const kycCompletedHub =
+    applicationApproved &&
+    (overallKycStatusHub === 'VERIFIED' ||
+      overallKycStatusHub === 'APPROVED' ||
+      overallKycStatusHub === 'COMPLETED' ||
+      isTrackerStepDone('KYC') ||
+      allDocsVerifiedHub ||
+      ['AGREEMENT', 'AGREEMENTS', 'PAYMENT', 'PAYMENTS', 'MOVE_IN', 'ONBOARDED', 'COMPLETED'].includes(
+        trackerCurrentStageHub,
+      ) ||
+      agreementsCompletedHub ||
+      moveInCompletedHub);
 
   const journeyStepsHub: Array<{
     key: string;
@@ -2480,7 +2530,7 @@ export function MyTenancyScreen() {
     }
     return {
       title: 'Everything Is Up to Date',
-      subtitle: 'Manage maintenance tickets, rent receipts, or lease renewals anytime.',
+      subtitle: 'View your tenancy documents, payment receipts, and key handover details anytime.',
       cta: 'Move-In & Keys',
       section: 'PROGRESS',
       tone: 'teal',
@@ -2541,41 +2591,17 @@ export function MyTenancyScreen() {
       id: 'PROGRESS',
       title: 'Move-In & Keys',
       subtitle: pendingHandoverHubCount > 0 ? 'Handover pending' : 'Readiness & log',
-      badge: moveInCompletedHub ? 'Ready' : pendingHandoverHubCount > 0 ? 'Ack Keys' : 'Stage',
+      badge: moveInCompletedHub
+        ? moveInStageStrHub === 'READY_FOR_MOVE_IN'
+          ? 'Ready'
+          : 'Completed'
+        : pendingHandoverHubCount > 0
+          ? 'Ack Keys'
+          : 'Stage',
       badgeTone: moveInCompletedHub ? 'teal' : pendingHandoverHubCount > 0 ? 'amber' : 'navy',
       icon: 'key',
       iconTint: '#17365D',
       iconBg: '#EEF4FA',
-    },
-    {
-      id: 'MAINTENANCE',
-      title: 'Maintenance',
-      subtitle: 'Report unit issue',
-      badge: maintenanceList.length > 0 ? `${maintenanceList.length} Tickets` : 'New',
-      badgeTone: maintenanceList.length > 0 ? 'navy' : 'muted',
-      icon: 'tool',
-      iconTint: '#B45309',
-      iconBg: '#FEF3C7',
-    },
-    {
-      id: 'RENEWAL',
-      title: 'Lease Renewal',
-      subtitle: 'Extend your stay',
-      badge: renewalList.length > 0 ? `${renewalList.length} Sent` : 'Request',
-      badgeTone: renewalList.length > 0 ? 'teal' : 'muted',
-      icon: 'calendar',
-      iconTint: '#17365D',
-      iconBg: '#EEF4FA',
-    },
-    {
-      id: 'VACATE',
-      title: 'Notice to Vacate',
-      subtitle: 'Move-out request',
-      badge: vacateList.length > 0 ? `${vacateList.length} Active` : 'Submit',
-      badgeTone: vacateList.length > 0 ? 'amber' : 'muted',
-      icon: 'send',
-      iconTint: '#B91C1C',
-      iconBg: '#FEE2E2',
     },
   ];
 
@@ -3680,8 +3706,13 @@ export function MyTenancyScreen() {
                 onChangeText={setCustomerMessage}
                 multiline
               />
-              <Pressable
-                onPress={() => setPrivacyConsentAccepted(value => !value)}
+              <TouchableOpacity
+                activeOpacity={0.7}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setPrivacyConsentAccepted(value => !value);
+                }}
                 style={styles.consentRow}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: privacyConsentAccepted }}>
@@ -3691,15 +3722,20 @@ export function MyTenancyScreen() {
                 <AppText variant="caption" color={colors.body} style={styles.consentText}>
                   I accept the Privacy Policy (version 1.0).
                 </AppText>
-              </Pressable>
+              </TouchableOpacity>
               <Pressable
                 onPress={() => nav.navigate('Legal', { doc: 'privacy-policy' })}
                 style={styles.privacyLink}
                 accessibilityRole="button">
                 <AppText variant="caption" color={colors.primary}>Read Privacy Policy</AppText>
               </Pressable>
-              <Pressable
-                onPress={() => setAccuracyDeclarationAccepted(value => !value)}
+              <TouchableOpacity
+                activeOpacity={0.7}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setAccuracyDeclarationAccepted(value => !value);
+                }}
                 style={styles.consentRow}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: accuracyDeclarationAccepted }}>
@@ -3709,7 +3745,7 @@ export function MyTenancyScreen() {
                 <AppText variant="caption" color={colors.body} style={styles.consentText}>
                   I confirm the information in this application is accurate.
                 </AppText>
-              </Pressable>
+              </TouchableOpacity>
               <Button
                 label="Submit tenant application"
                 onPress={handleSubmitApplication}
@@ -6177,11 +6213,12 @@ const styles = StyleSheet.create({
   occupantInput: { minWidth: 0 },
   consentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
   checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    borderWidth: 1,
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 1.5,
     borderColor: colors.border,
+    backgroundColor: colors.white,
     alignItems: 'center',
     justifyContent: 'center',
   },

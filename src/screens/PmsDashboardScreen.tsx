@@ -436,38 +436,25 @@ function QuickAction({
 function PipelineStep({
   stage,
   title,
-  value,
   icon,
   tint,
   onPress,
 }: {
   stage: number;
   title: string;
-  value: number | null;
+  value?: number | null;
   icon: IconName;
   tint: string;
   onPress: () => void;
 }) {
-  const activeCount = value ?? 0;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Stage ${stage}: ${title}, ${activeCount} active`}
+      accessibilityLabel={`Stage ${stage}: ${title}`}
       onPress={onPress}
       style={styles.pipelineStep}>
       <View style={styles.pipelineStepHeading}>
         <AppText variant="caption" color={palette.muted} style={{ fontWeight: '700', fontSize: 10 }}>STAGE {stage}</AppText>
-        <View style={[
-          styles.pipelineCountBadge,
-          activeCount > 0 ? styles.pipelineCountBadgeActive : null,
-        ]}>
-          <AppText
-            variant="caption"
-            color={activeCount > 0 ? '#940106' : palette.navy}
-            style={styles.pipelineCount}>
-            {value === null ? '…' : `${activeCount} Active`}
-          </AppText>
-        </View>
       </View>
       <View style={[styles.pipelineIcon, { backgroundColor: tint }]}>
         <Icon name={icon} size={19} color={palette.navy} />

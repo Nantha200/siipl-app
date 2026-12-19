@@ -3,8 +3,10 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   Pressable,
   StyleSheet,
+  ToastAndroid,
   View,
   type StyleProp,
   type ViewStyle,
@@ -12,7 +14,13 @@ import {
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { sessionStore } from '../api/auth';
-import { DEFAULT_FREE_UNLOCKS, ownerContactStore, unlockPropertyOwnerContact } from '../api/ownerContact';
+import {
+  DEFAULT_FREE_UNLOCKS,
+  isContactAccessActive,
+  normalizePropertyType,
+  ownerContactStore,
+  unlockPropertyOwnerContact,
+} from '../api/ownerContact';
 import { AppText } from './AppText';
 import { Icon } from './Icon';
 import { colors, radius } from '../theme';
@@ -36,6 +44,22 @@ interface OwnerContactCardProps {
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
+function formatExpiryTime(expiresAt?: string): string | null {
+  if (!expiresAt) return null;
+  const parsed = new Date(expiresAt);
+  if (Number.isNaN(parsed.getTime())) return null;
+  try {
+    return parsed.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return expiresAt.slice(0, 16).replace('T', ' ');
+  }
+}
+
 export function OwnerContactCard({
   propertyId,
   propertyType,
@@ -44,32 +68,37 @@ export function OwnerContactCard({
   propertyPrice,
   propertyCategory,
   initialOwnerName,
-  initialOwnerPhone,
-  initialOwnerEmail,
   compact = false,
   style,
 }: OwnerContactCardProps) {
   const nav = useNavigation<Nav>();
+  const normalizedType = normalizePropertyType(propertyType);
   const [unlockedData, setUnlockedData] = useState<OwnerContactResponse | null>(() =>
-    ownerContactStore.getUnlockedContact(propertyType, propertyId),
+    ownerContactStore.getUnlockedContact(normalizedType, propertyId),
   );
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
   useEffect(() => {
+    setUnlockedData(ownerContactStore.getUnlockedContact(normalizedType, propertyId));
     return ownerContactStore.subscribe(() => {
-      setUnlockedData(ownerContactStore.getUnlockedContact(propertyType, propertyId));
+      setUnlockedData(ownerContactStore.getUnlockedContact(normalizedType, propertyId));
       setTick(t => t + 1);
     });
-  }, [propertyType, propertyId]);
+  }, [normalizedType, propertyId]);
 
-  const isUnlocked = Boolean(unlockedData);
+  const isUnlocked = Boolean(unlockedData && isContactAccessActive(unlockedData));
+  const quota = ownerContactStore.getQuota();
+  const isExpired = ownerContactStore.isAccessExpired();
+  const isLimitReached = !isUnlocked && !isExpired && quota.remainingCount <= 0;
 
-  const showLimitAlert = () => {
-    const listingType = propertyType.toUpperCase() === 'LEASE' ? 'LEASE' : 'RENT';
+  const showLimitAlert = (customMessage?: string) => {
+    const listingType = normalizedType;
     Alert.alert(
       'Unlock Limit Reached',
-      `You have reached your free contact unlock limit (${DEFAULT_FREE_UNLOCKS} properties). Enquire or schedule a property visit and our team will contact you directly.`,
+      customMessage ||
+        `You have already unlocked the maximum of ${DEFAULT_FREE_UNLOCKS} properties. Enquire or schedule a property visit and our team will assist you directly.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -103,10 +132,11 @@ export function OwnerContactCard({
   };
 
   const handleUnlock = async () => {
+    setErrorMessage(null);
     if (!sessionStore.isAuthenticated()) {
       Alert.alert(
         'Sign In Required',
-        `Please sign in to view verified owner contact numbers and email details (Includes ${DEFAULT_FREE_UNLOCKS} free unlocks).`,
+        `Please sign in to unlock owner contact details (Includes ${DEFAULT_FREE_UNLOCKS} free unlocks for 24 hours).`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -122,60 +152,112 @@ export function OwnerContactCard({
       return;
     }
 
-    // Check if free unlock limit (5 properties) is reached
-    if (!ownerContactStore.canUnlock(propertyType, propertyId)) {
-      showLimitAlert();
+    if (isExpired) {
+      const msg =
+        'Your 24-hour owner contact access has expired. The free benefit can only be used once.';
+      setErrorMessage(msg);
+      Alert.alert('Access Expired', msg);
+      return;
+    }
+
+    if (!ownerContactStore.canUnlock(normalizedType, propertyId)) {
+      const msg = `You have already unlocked the maximum of ${DEFAULT_FREE_UNLOCKS} properties.`;
+      setErrorMessage(msg);
+      showLimitAlert(msg);
       return;
     }
 
     setLoading(true);
     try {
-      const res = await unlockPropertyOwnerContact(propertyType, propertyId);
-      const remaining = typeof res.remainingCount === 'number'
-        ? res.remainingCount
-        : Math.max(0, DEFAULT_FREE_UNLOCKS - ownerContactStore.getQuota().unlockedCount);
-      Alert.alert(
-        'Contact Unlocked!',
-        `Owner contact details for this property are now visible.\n\nFree unlocks remaining: ${remaining}/${DEFAULT_FREE_UNLOCKS}`,
-        [{ text: 'View Contact' }],
-      );
+      const res = await unlockPropertyOwnerContact(normalizedType, propertyId);
+      setUnlockedData(res);
+      if (res.accessActive === false) {
+        const msg =
+          'Your 24-hour owner contact access has expired. The free benefit can only be used once.';
+        setErrorMessage(msg);
+        Alert.alert('Access Expired', msg);
+        return;
+      }
+      const remaining =
+        typeof res.remainingCount === 'number'
+          ? res.remainingCount
+          : ownerContactStore.getQuota().remainingCount;
+      const unlockedTotal =
+        typeof res.unlockedCount === 'number'
+          ? res.unlockedCount
+          : ownerContactStore.getQuota().unlockedCount;
+      const isFirstEverUnlock =
+        unlockedTotal <= 1 && !ownerContactStore.hasSeenInitialUnlockPopup();
+
+      if (isFirstEverUnlock) {
+        ownerContactStore.markInitialUnlockPopupSeen();
+        const expiryLabel = formatExpiryTime(res.expiresAt);
+        Alert.alert(
+          'Contact Unlocked!',
+          `Owner contact details are now visible.\n\nRemaining unlocks: ${remaining} / ${DEFAULT_FREE_UNLOCKS}${
+            expiryLabel ? `\nAccess valid until: ${expiryLabel}` : ''
+          }`,
+          [{ text: 'View Contact' }],
+        );
+      } else {
+        ownerContactStore.markInitialUnlockPopupSeen();
+        if (Platform.OS === 'android') {
+          ToastAndroid.show(
+            'Successfully unlocked the contact details',
+            ToastAndroid.SHORT,
+          );
+        }
+      }
     } catch (err: any) {
-      const msg = err?.message || '';
+      const rawMessage = String(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Unable to unlock owner contact details.',
+      ).trim();
+      const lower = rawMessage.toLowerCase();
+
       if (
-        typeof msg === 'string' &&
-        (msg.toLowerCase().includes('limit') ||
-          msg.toLowerCase().includes('quota') ||
-          err?.status === 400 ||
-          err?.status === 403)
+        lower.includes('expired') ||
+        lower.includes('24-hour') ||
+        lower.includes('only be used once')
       ) {
-        showLimitAlert();
+        ownerContactStore.markAccessExpired();
+        setErrorMessage(rawMessage);
+        Alert.alert('Access Expired', rawMessage);
         return;
       }
 
-      // If backend fails or doesn't have custom seller data, unlock the verified property concierge / desk contact directly
-      const fallbackContact: OwnerContactResponse = {
-        propertyId: Number(propertyId),
-        propertyType,
-        sellerName: initialOwnerName || 'Verified Property Desk',
-        sellerPhone: initialOwnerPhone || '+91 6369484309',
-        sellerEmail: initialOwnerEmail || 'support@santhoshinfinityinfra.com',
-        accessActive: true,
-      };
-      ownerContactStore.registerUnlockedContact(fallbackContact);
-      const remaining = Math.max(0, DEFAULT_FREE_UNLOCKS - ownerContactStore.getQuota().unlockedCount);
-      Alert.alert(
-        'Contact Unlocked!',
-        `Verified owner / property desk contact details are now visible.\n\nFree unlocks remaining: ${remaining}/${DEFAULT_FREE_UNLOCKS}`,
-        [{ text: 'View Contact' }],
-      );
+      if (
+        lower.includes('maximum of 5') ||
+        lower.includes('limit') ||
+        lower.includes('quota')
+      ) {
+        setErrorMessage(rawMessage);
+        showLimitAlert(rawMessage);
+        return;
+      }
+
+      if (lower.includes('unavailable') || lower.includes('incomplete')) {
+        setErrorMessage(rawMessage);
+        Alert.alert('Owner Contact Unavailable', rawMessage);
+        return;
+      }
+
+      setErrorMessage(rawMessage);
+      Alert.alert('Unable to Unlock Contact', rawMessage);
     } finally {
       setLoading(false);
     }
   };
 
   const ownerName = unlockedData?.sellerName || initialOwnerName || 'Property Owner';
-  const ownerPhone = unlockedData?.sellerPhone || initialOwnerPhone || '';
-  const ownerEmail = unlockedData?.sellerEmail || initialOwnerEmail || '';
+  const ownerPhone = unlockedData?.sellerPhone || '';
+  const ownerEmail = unlockedData?.sellerEmail || '';
+  const remainingCount =
+    typeof unlockedData?.remainingCount === 'number'
+      ? unlockedData.remainingCount
+      : quota.remainingCount;
+  const expiryText = formatExpiryTime(unlockedData?.expiresAt);
 
   const handleCall = () => {
     if (!ownerPhone) {
@@ -309,9 +391,22 @@ export function OwnerContactCard({
             </View>
           ) : null}
         </View>
+
+        <View style={styles.quotaInfoRow}>
+          <AppText variant="caption" color="#475569" style={styles.quotaInfoText}>
+            Remaining unlocks: {remainingCount} / {DEFAULT_FREE_UNLOCKS}
+            {expiryText ? ` · Expires ${expiryText}` : ''}
+          </AppText>
+        </View>
       </View>
     );
   }
+
+  const unlockButtonLabel = isExpired
+    ? '24h Free Access Expired'
+    : isLimitReached
+      ? `Limit Reached (${DEFAULT_FREE_UNLOCKS}/${DEFAULT_FREE_UNLOCKS})`
+      : 'Unlock Owner Contact';
 
   // 2. LOCKED STATE (Matches Cards 2, 3, 4, 5 in reference design)
   return (
@@ -328,11 +423,13 @@ export function OwnerContactCard({
                 Owner contact:
               </AppText>
               <AppText variant="caption" color="#0F172A" style={styles.maskedNumbers}>
-                +91 98•••••••• , xxxx@xxxx.com
+                +91 98•••••••• · xxxx@xxxx.com
               </AppText>
             </View>
             <AppText variant="caption" color="#64748B" style={styles.lockedSubtext}>
-              Unlock to view verified contact number and email of the owner.
+              {isExpired
+                ? 'Your 24-hour owner contact access has expired. The free benefit can only be used once.'
+                : 'Unlock to view verified contact number and email of the owner.'}
             </AppText>
           </View>
         </View>
@@ -340,27 +437,37 @@ export function OwnerContactCard({
 
       {/* Unlock Button */}
       <Pressable
-        style={[styles.unlockBtn, loading && styles.unlockBtnLoading]}
+        style={[
+          styles.unlockBtn,
+          (loading || isExpired) && styles.unlockBtnLoading,
+          isExpired && { backgroundColor: '#94A3B8' },
+        ]}
         onPress={handleUnlock}
-        disabled={loading}
+        disabled={loading || isExpired}
         accessibilityRole="button"
         accessibilityLabel="Unlock owner contact">
         {loading ? (
           <ActivityIndicator size="small" color={colors.white} />
         ) : (
           <>
-            <Icon name="unlock" size={13} color={colors.white} />
+            <Icon name={isExpired ? 'clock' : 'unlock'} size={13} color={colors.white} />
             <AppText variant="caption" color={colors.white} style={styles.unlockBtnText}>
-              Unlock owner contact
+              {unlockButtonLabel}
             </AppText>
           </>
         )}
       </Pressable>
 
-      {!compact ? (
+      {errorMessage && !compact ? (
+        <View style={styles.quotaInfoRow}>
+          <AppText variant="caption" color={colors.error} style={styles.quotaInfoText}>
+            {errorMessage}
+          </AppText>
+        </View>
+      ) : !compact ? (
         <View style={styles.quotaInfoRow}>
           <AppText variant="caption" color="#940106" style={styles.quotaInfoText}>
-            ✓ Verified owner contact available
+            Remaining unlocks: {quota.remainingCount} / {DEFAULT_FREE_UNLOCKS}
           </AppText>
         </View>
       ) : null}
@@ -619,7 +726,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#1E4D3E',
+    backgroundColor: '#17365D',
     paddingVertical: 7,
     paddingHorizontal: 14,
     borderRadius: radius.pill,

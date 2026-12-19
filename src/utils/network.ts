@@ -24,8 +24,13 @@ class NetworkStateManager {
   constructor() {
     try {
       AppState.addEventListener('change', (state: AppStateStatus) => {
-        if (state === 'active' && (this.status === 'OFFLINE' || this.status === 'SERVER_UNREACHABLE')) {
-          this.checkConnectivity().catch(() => {});
+        if (state === 'active') {
+          if (this.status === 'OFFLINE' || this.status === 'SERVER_UNREACHABLE' || this.status === 'RECONNECTING') {
+            this.startProbing();
+            this.checkConnectivity().catch(() => {});
+          }
+        } else {
+          this.stopProbing();
         }
       });
     } catch {
@@ -105,7 +110,9 @@ class NetworkStateManager {
 
   private startProbing(): void {
     if (this.probeTimer) return;
+    if (AppState.currentState && AppState.currentState !== 'active') return;
     this.probeTimer = setInterval(() => {
+      if (AppState.currentState && AppState.currentState !== 'active') return;
       if (this.status === 'OFFLINE' || this.status === 'SERVER_UNREACHABLE' || this.status === 'RECONNECTING') {
         this.checkConnectivity().catch(() => {});
       }

@@ -533,46 +533,6 @@ export function PropertyDashboardScreen() {
 
         <NetworkBanner />
 
-        {/* 2.5 Live Portfolio Trust Strip (NoBroker-style) */}
-        <Animated.View
-          style={[
-            styles.trustStripRow,
-            {
-              opacity: bannerAnim,
-              transform: [
-                {
-                  translateY: bannerAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [12, 0],
-                  }),
-                },
-              ],
-            },
-          ]}>
-          <Pressable
-            onPress={() => setQuickFilter(quickFilter === 'RENT' ? 'ALL' : 'RENT')}
-            style={[styles.trustPill, quickFilter === 'RENT' && { borderColor: activeTheme.primary, backgroundColor: '#EFF6FF' }]}>
-            <Icon name="home" size={13} color="#17365D" />
-            <AppText variant="caption" color="#0F172A" style={styles.trustPillText}>
-              {stats.rentCount || 0} Rent Homes
-            </AppText>
-          </Pressable>
-          <Pressable
-            onPress={() => setQuickFilter(quickFilter === 'LEASE' ? 'ALL' : 'LEASE')}
-            style={[styles.trustPill, quickFilter === 'LEASE' && { borderColor: '#940106', backgroundColor: '#F0FDFA' }]}>
-            <Icon name="fileText" size={13} color="#940106" />
-            <AppText variant="caption" color="#0F172A" style={styles.trustPillText}>
-              {stats.leaseCount || 0} Lease Homes
-            </AppText>
-          </Pressable>
-          <View style={styles.trustPill}>
-            <Icon name="shield" size={13} color="#940106" />
-            <AppText variant="caption" color="#940106" style={styles.trustPillText}>
-              100% Verified
-            </AppText>
-          </View>
-        </Animated.View>
-
         {/* 3. Hero Banner Card ("Find Your Perfect Home") - SCROLLABLE CAROUSEL */}
         <Animated.View
           style={[
@@ -805,6 +765,66 @@ export function PropertyDashboardScreen() {
             ) : null}
           </View>
         </Animated.View>
+
+        {/* Quick Enquiry CTA Card (Home) */}
+        <Pressable
+          onPress={() => nav.navigate('Enquiry')}
+          accessibilityRole="button"
+          accessibilityLabel="Enquire Now"
+          style={{
+            marginHorizontal: spacing.md,
+            marginBottom: spacing.md,
+            backgroundColor: '#FFFFFF',
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: '#E2E8F0',
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            elevation: 2,
+            shadowColor: '#0F172A',
+            shadowOpacity: 0.05,
+            shadowRadius: 6,
+            shadowOffset: { width: 0, height: 2 },
+          }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+            <View style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: '#EEF4FA',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}>
+              <Icon name="mail" size={18} color="#17365D" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText variant="label" color="#0F172A" style={{ fontWeight: '800', fontSize: 13.5 }}>
+                Looking for a Home?
+              </AppText>
+              <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                Submit your rental or lease requirement
+              </AppText>
+            </View>
+          </View>
+          <View style={{
+            backgroundColor: '#940106',
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+            borderRadius: radius.pill,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 4,
+          }}>
+            <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '800', fontSize: 11.5 }}>
+              Enquire
+            </AppText>
+            <Icon name="arrowRight" size={12} color="#FFFFFF" />
+          </View>
+        </Pressable>
 
         {/* 5. Featured Properties Section Header */}
         <Animated.View

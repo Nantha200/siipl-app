@@ -30,6 +30,30 @@ import { resolveMediaUrl } from '../utils/media';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
+function getInterestStatusBadge(status?: string): {
+  label: string;
+  bg: string;
+  text: string;
+  border: string;
+} | null {
+  const norm = String(status ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (!norm) return null;
+  switch (norm) {
+    case 'OPEN':
+      return { label: 'OPEN', bg: '#EFF6FF', text: '#1D4ED8', border: '#BFDBFE' };
+    case 'REFOLLOWUP':
+      return { label: 'REFOLLOW-UP', bg: '#FFFBEB', text: '#B45309', border: '#FDE68A' };
+    case 'CONVERTED':
+      return { label: 'CONVERTED', bg: '#FDF2F2', text: '#940106', border: '#F5C2C4' };
+    case 'CLOSED':
+      return { label: 'CLOSED', bg: '#F1F5F9', text: '#475569', border: '#CBD5E1' };
+    case 'NOT_INTERESTED':
+      return { label: 'NOT INTERESTED', bg: '#FEF2F2', text: '#DC2626', border: '#FECACA' };
+    default:
+      return { label: norm.replace(/_/g, ' '), bg: '#F1F5F9', text: '#475569', border: '#CBD5E1' };
+  }
+}
+
 export function WatchlistScreen() {
   const insets = useSafeAreaInsets();
   const nav = useNavigation<Nav>();
@@ -322,11 +346,24 @@ export function WatchlistScreen() {
                       <AppText style={styles.priceAmount}>{priceStr}</AppText>
                       <AppText style={styles.priceTerm}>{priceTerm}</AppText>
                     </View>
-                    {item.propertyType ? (
-                      <View style={styles.categoryChip}>
-                        <AppText style={styles.categoryChipText}>{item.propertyType}</AppText>
-                      </View>
-                    ) : null}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {(() => {
+                        const badge = getInterestStatusBadge(item.status);
+                        if (!badge) return null;
+                        return (
+                          <View style={[styles.categoryChip, { backgroundColor: badge.bg, borderWidth: 1, borderColor: badge.border }]}>
+                            <AppText style={[styles.categoryChipText, { color: badge.text }]}>
+                              {badge.label}
+                            </AppText>
+                          </View>
+                        );
+                      })()}
+                      {item.propertyType ? (
+                        <View style={styles.categoryChip}>
+                          <AppText style={styles.categoryChipText}>{item.propertyType}</AppText>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
 
                   <AppText style={styles.propertyTitle} numberOfLines={1}>

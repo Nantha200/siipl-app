@@ -1104,7 +1104,8 @@ export function AuthPortalScreen() {
                       placeholder="Enter email or mobile number"
                       placeholderTextColor={colors.muted}
                       autoCapitalize="none"
-                      keyboardType={forgotInput.includes('@') ? 'email-address' : 'phone-pad'}
+                      autoCorrect={false}
+                      keyboardType="email-address"
                       style={styles.textInput}
                     />
                   </View>

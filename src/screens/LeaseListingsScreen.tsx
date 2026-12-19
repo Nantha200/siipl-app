@@ -167,29 +167,41 @@ export function LeaseListingsScreen() {
               {hasStackHeader ? 'Lease Properties' : 'Explore Homes'}
             </AppText>
           </View>
-          {isOwner ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Pressable
-              style={styles.postBtn}
-              onPress={() => nav.navigate('RentalSubmit', { initialLookingFor: listingMode === 'RENT' ? 'RENT' : 'LEASE' })}
+              style={[styles.sortPill, { backgroundColor: '#940106', borderColor: '#940106' }]}
+              onPress={() => nav.navigate('Enquiry', { listingType: listingMode === 'RENT' ? 'RENT' : 'LEASE' })}
               accessibilityRole="button"
-              accessibilityLabel="List Your Property">
-              <Icon name="plusCircle" size={14} color="#17365D" />
-              <AppText variant="caption" color="#17365D" style={styles.postBtnText}>
-                List Home
-              </AppText>
-            </Pressable>
-          ) : (
-            <Pressable
-              style={styles.sortPill}
-              onPress={cycleSortMode}
-              accessibilityRole="button"
-              accessibilityLabel="Change sort order">
-              <Icon name="sliders" size={13} color="#FFFFFF" />
+              accessibilityLabel="Enquire Now">
+              <Icon name="mail" size={13} color="#FFFFFF" />
               <AppText variant="caption" color="#FFFFFF" style={styles.sortPillText}>
-                {sortMode === 'FEATURED' ? 'Sort' : sortMode === 'LOW_TO_HIGH' ? 'Price ↑' : 'Price ↓'}
+                Enquire
               </AppText>
             </Pressable>
-          )}
+            {isOwner ? (
+              <Pressable
+                style={styles.postBtn}
+                onPress={() => nav.navigate('RentalSubmit', { initialLookingFor: listingMode === 'RENT' ? 'RENT' : 'LEASE' })}
+                accessibilityRole="button"
+                accessibilityLabel="List Your Property">
+                <Icon name="plusCircle" size={14} color="#17365D" />
+                <AppText variant="caption" color="#17365D" style={styles.postBtnText}>
+                  List Home
+                </AppText>
+              </Pressable>
+            ) : (
+              <Pressable
+                style={styles.sortPill}
+                onPress={cycleSortMode}
+                accessibilityRole="button"
+                accessibilityLabel="Change sort order">
+                <Icon name="sliders" size={13} color="#FFFFFF" />
+                <AppText variant="caption" color="#FFFFFF" style={styles.sortPillText}>
+                  {sortMode === 'FEATURED' ? 'Sort' : sortMode === 'LOW_TO_HIGH' ? 'Price ↑' : 'Price ↓'}
+                </AppText>
+              </Pressable>
+            )}
+          </View>
         </View>
 
         {/* Search Input Bar */}

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import { buildSiteVisitEnquiry, createEnquiry } from '../api/enquiries';
+import { getAllRentalListings } from '../api/rent';
 import { AppText, Button, Card, Icon, Screen, TextField } from '../components';
 import { useSubmit } from '../hooks/useSubmit';
 import { colors, radius, shadow, spacing } from '../theme';
+import type { RentProperty } from '../types/api';
 import type { RootStackParamList } from '../types/navigation';
 import { telUrl } from '../utils/links';
 import { FieldErrors, validateSiteVisit } from '../utils/validation';
@@ -51,41 +53,62 @@ export function SiteVisitScreen() {
   }, [route.params]);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [createdPropertyBooking, setCreatedPropertyBooking] = useState(false);
-  const isOccupied = initialParams?.propertyId ? propertyOccupancyStore.isPropertyOccupied(initialParams.propertyId) : false;
+  const [availableProperties, setAvailableProperties] = useState<RentProperty[]>([]);
+  const [selectedProperty, setSelectedProperty] = useState<RentProperty | null>(null);
+  const activePropertyId = initialParams?.propertyId ?? selectedProperty?.id;
+  const isOccupied = activePropertyId ? propertyOccupancyStore.isPropertyOccupied(activePropertyId) : false;
+
+  React.useEffect(() => {
+    if (initialParams?.propertyId) {
+      return;
+    }
+    let mounted = true;
+    getAllRentalListings()
+      .then(list => {
+        if (!mounted) return;
+        const bookable = list.filter(item => !propertyOccupancyStore.isPropertyOccupied(item.id));
+        setAvailableProperties(bookable.slice(0, 20));
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [initialParams?.propertyId]);
 
   const { status, errorMessage, submit, reset, submitting } = useSubmit(async (payload: any) => {
-    if (initialParams?.propertyId && propertyOccupancyStore.isPropertyOccupied(initialParams.propertyId)) {
+    if (activePropertyId && propertyOccupancyStore.isPropertyOccupied(activePropertyId)) {
       throw new Error('This property currently has an active tenancy and cannot be scheduled for visits.');
     }
-    // If user is authenticated and viewing a specific property, submit to dedicated Property Visit API
-    if (sessionStore.isAuthenticated() && initialParams?.propertyId) {
-      const numericPropertyId = typeof initialParams.propertyId === 'number'
-        ? initialParams.propertyId
-        : parseInt(String(initialParams.propertyId), 10);
+    // If user is authenticated and a specific property is selected (from detail page or picker),
+    // submit to the dedicated Property Visit API so it appears in Admin Dashboard -> Property Visits.
+    if (sessionStore.isAuthenticated() && activePropertyId !== undefined) {
+      const numericPropertyId = typeof activePropertyId === 'number'
+        ? activePropertyId
+        : parseInt(String(activePropertyId), 10);
 
-      const propType = (initialParams.listingType || 'RENT').toUpperCase() === 'LEASE' ? 'LEASE' : 'RENT';
+      const resolvedType = String(
+        initialParams?.listingType ||
+          selectedProperty?.listingType ||
+          selectedProperty?.rentLeaseType ||
+          'RENT',
+      ).toUpperCase();
+      const propType = resolvedType === 'LEASE' ? 'LEASE' : 'RENT';
 
       if (!isNaN(numericPropertyId)) {
-        try {
-          const booking = await createPropertyVisit({
-            propertyId: numericPropertyId,
-            propertyType: propType,
-            preferredVisitDate: form.visitDate,
-            preferredTime: form.preferredTime,
-            visitNotes: form.notes ? form.notes.trim() : `Visit requested by ${form.name || 'Customer'} (${form.phone || 'N/A'})`,
-          });
-          setCreatedPropertyBooking(true);
-          pmsVisitNotificationBus.notifyVisitBookingCreated(booking);
-          return booking;
-        } catch {
-          // Gracefully fall back to enquiry if dedicated endpoint fails
-          setCreatedPropertyBooking(false);
-          return await createEnquiry(payload);
-        }
+        const booking = await createPropertyVisit({
+          propertyId: numericPropertyId,
+          propertyType: propType,
+          preferredVisitDate: form.visitDate,
+          preferredTime: form.preferredTime,
+          visitNotes: form.notes ? form.notes.trim() : `Visit requested by ${form.name || 'Customer'} (${form.phone || 'N/A'})`,
+        });
+        setCreatedPropertyBooking(true);
+        pmsVisitNotificationBus.notifyVisitBookingCreated(booking);
+        return booking;
       }
     }
 
-    // Default / public enquiry fallback
+    // Default / guest or general-location enquiry fallback
     setCreatedPropertyBooking(false);
     return await createEnquiry(payload);
   });
@@ -113,10 +136,11 @@ export function SiteVisitScreen() {
     });
 
     // If property context is present, tag it
-    if (initialParams?.propertyId) {
-      payload.propertyId = initialParams.propertyId;
-      if (initialParams.listingType) {
-        payload.enquiryType = initialParams.listingType;
+    if (activePropertyId !== undefined) {
+      payload.propertyId = activePropertyId;
+      const listing = initialParams?.listingType || selectedProperty?.listingType || selectedProperty?.rentLeaseType;
+      if (listing) {
+        payload.enquiryType = listing;
       }
     }
 
@@ -268,6 +292,54 @@ export function SiteVisitScreen() {
           }}
           error={errors.phone}
         />
+
+        {!initialParams?.propertyId && availableProperties.length > 0 ? (
+          <View style={styles.propertyPickerSection}>
+            <AppText variant="label" color={colors.ink} style={styles.propertyPickerLabel}>
+              Select Property (Optional — books directly in Admin Visits)
+            </AppText>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.propertyPickerRow}>
+              <Pressable
+                style={[styles.propertyChip, !selectedProperty && styles.propertyChipActive]}
+                onPress={() => setSelectedProperty(null)}>
+                <AppText
+                  variant="caption"
+                  color={!selectedProperty ? colors.white : colors.body}
+                  style={styles.slotChipText}>
+                  General Location
+                </AppText>
+              </Pressable>
+              {availableProperties.map(prop => {
+                const isSelected = selectedProperty?.id === prop.id;
+                const typeTag = String(prop.listingType || prop.rentLeaseType || 'RENT').toUpperCase();
+                const titleText = prop.aboutProperty || prop.bedroomType || prop.propertyType || `Property #${prop.id}`;
+                const locText = [prop.area, prop.city].filter(Boolean).join(', ');
+                return (
+                  <Pressable
+                    key={`${typeTag}-${prop.id}`}
+                    style={[styles.propertyChip, isSelected && styles.propertyChipActive]}
+                    onPress={() => {
+                      setSelectedProperty(prop);
+                      const filledLocation = [titleText, locText].filter(Boolean).join(' - ');
+                      setForm(f => ({ ...f, location: filledLocation }));
+                      if (errors.location) setErrors(e => ({ ...e, location: undefined }));
+                    }}>
+                    <AppText
+                      variant="caption"
+                      color={isSelected ? colors.white : colors.ink}
+                      style={styles.slotChipText}
+                      numberOfLines={1}>
+                      {`[${typeTag}] ${titleText}${prop.city ? ` • ${prop.city}` : ''}`}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         <TextField
           label="Project or Location"
@@ -585,5 +657,30 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     borderRadius: radius.pill,
     marginBottom: spacing.xl,
+  },
+  propertyPickerSection: {
+    marginBottom: spacing.md,
+  },
+  propertyPickerLabel: {
+    marginBottom: spacing.xs,
+    fontWeight: '600',
+  },
+  propertyPickerRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+  propertyChip: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.softBg,
+    maxWidth: 230,
+  },
+  propertyChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
 });

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import type { Id, RentListingType, RentProperty } from '../types/api';
-import { getCoverImageMedia, getDeterministicPropertyPhoto, resolveMediaUrl } from '../utils/media';
-import { createPropertyInterest, getMyPropertyInterests, removePropertyInterest } from './propertyInterests';
+import { getCoverImageMedia, resolveMediaUrl } from '../utils/media';
+import { getMyPropertyInterests, togglePropertyInterest } from './propertyInterests';
 import { getAllRentalListings, getRentalDetails } from './rent';
 import { sessionStore } from './auth';
 
@@ -22,8 +22,11 @@ export interface WatchlistItem {
   imageUrl?: string;
   addedAt: string;
   status?: string;
+  assignedStaffId?: number | null;
   followupNote?: string;
   nextFollowupAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 type StoreListener = (items: WatchlistItem[], ready: boolean, error: string | null) => void;
@@ -90,7 +93,7 @@ async function loadPersistedData(): Promise<boolean> {
               ...rawV,
               imageUrl: (typeof rawV.imageUrl === 'string' && rawV.imageUrl.trim())
                 ? resolveMediaUrl(rawV.imageUrl)
-                : getDeterministicPropertyPhoto(rawV.id || k),
+                : '',
             };
             itemMetadata.set(String(k), normMeta as WatchlistItem);
           }
@@ -106,7 +109,7 @@ async function loadPersistedData(): Promise<boolean> {
                   ...it,
                   imageUrl: (typeof it.imageUrl === 'string' && it.imageUrl.trim())
                     ? resolveMediaUrl(it.imageUrl)
-                    : getDeterministicPropertyPhoto(it.id),
+                    : '',
                 };
                 map.set(idStr, normItem as WatchlistItem);
                 itemMetadata.set(idStr, normItem as WatchlistItem);
@@ -135,7 +138,7 @@ async function loadPersistedData(): Promise<boolean> {
                 ...rawItem,
                 imageUrl: (typeof rawItem.imageUrl === 'string' && rawItem.imageUrl.trim())
                   ? resolveMediaUrl(rawItem.imageUrl)
-                  : getDeterministicPropertyPhoto(rawItem.id || k),
+                  : '',
               };
               itemMetadata.set(idStr, normItem as WatchlistItem);
               legacyItems.push(normItem as WatchlistItem);
@@ -285,9 +288,8 @@ function resolveItemImage(property: DataRecord, matchedListing?: RentProperty, m
     return resolveMediaUrl(metadata.imageUrl);
   }
 
-  // 5. Deterministic curated photo fallback based on property ID
-  const propId = getFirst(property, ['propertyId', 'id']) ?? matchedListing?.id ?? metadata?.id;
-  return getDeterministicPropertyPhoto(propId);
+  // 5. No uploaded photo -> return empty string so RemoteImage shows "No photo uploaded"
+  return '';
 }
 
 function parseListingType(val: unknown): RentListingType {
@@ -348,7 +350,7 @@ function toWatchlistItem(record: DataRecord, listingMap?: Map<string, RentProper
     || (typeof (matchedListing as unknown as Record<string, unknown>)?.propertyTitle === 'string' ? (matchedListing as unknown as Record<string, unknown>).propertyTitle as string : '')
     || (typeof matchedListing?.bedroomType === 'string' ? matchedListing.bedroomType : '')
     || (metadata?.title && metadata.title !== 'Property' ? metadata.title : '')
-    || 'Residential Property';
+    || `Property #${idStr}`;
 
   const price = getNumber(property, ['monthlyRent', 'leaseAmount', 'rentAmount', 'price'])
     || (typeof matchedListing?.monthlyRent === 'number' ? matchedListing.monthlyRent : 0)
@@ -411,11 +413,15 @@ function toWatchlistItem(record: DataRecord, listingMap?: Map<string, RentProper
     noOfBathrooms,
     amenities,
     isPremium,
-    imageUrl: resolvedImage || getDeterministicPropertyPhoto(propertyId),
+    imageUrl: resolvedImage || '',
     addedAt: getString(record, ['createdAt', 'addedAt'], metadata?.addedAt ?? new Date().toISOString()),
     status: getString(record, ['status', 'interestStatus'], metadata?.status ?? ''),
+    assignedStaffId:
+      typeof record.assignedStaffId === 'number' ? record.assignedStaffId : metadata?.assignedStaffId ?? null,
     followupNote: getString(record, ['note', 'followupNote', 'lastNote'], metadata?.followupNote ?? ''),
     nextFollowupAt: getString(record, ['nextFollowupAt', 'followupAt'], metadata?.nextFollowupAt ?? ''),
+    createdAt: getString(record, ['createdAt'], metadata?.createdAt ?? ''),
+    updatedAt: getString(record, ['updatedAt'], metadata?.updatedAt ?? ''),
   };
 }
 
@@ -491,11 +497,11 @@ async function loadCurrentUser(force = false): Promise<void> {
             return;
           }
           const existing = unique.get(key) || itemMetadata.get(key);
-          const finalImage = (existing?.imageUrl && existing.imageUrl.trim() && !existing.imageUrl.includes('undefined'))
-            ? existing.imageUrl
-            : (item.imageUrl && item.imageUrl.trim() && !item.imageUrl.includes('undefined'))
-              ? item.imageUrl
-              : getDeterministicPropertyPhoto(item.id);
+          const finalImage = (item.imageUrl && item.imageUrl.trim() && !item.imageUrl.includes('undefined'))
+            ? item.imageUrl
+            : (existing?.imageUrl && existing.imageUrl.trim() && !existing.imageUrl.includes('undefined') && !existing.imageUrl.includes('images.unsplash.com'))
+              ? existing.imageUrl
+              : '';
           const merged: WatchlistItem = {
             ...existing,
             ...item,
@@ -512,14 +518,35 @@ async function loadCurrentUser(force = false): Promise<void> {
       }
     }
 
-    // Hydrate any items still missing image or title using listings
+    // Hydrate any items still missing image or title using listings or per-property detail lookup
+    const missingDetailKeys: string[] = [];
+    unique.forEach((item, key) => {
+      if (!listingMap.has(key) && (!item.title || item.title.startsWith('Property #'))) {
+        missingDetailKeys.push(key);
+      }
+    });
+    if (missingDetailKeys.length > 0) {
+      await Promise.allSettled(
+        missingDetailKeys.map(async key => {
+          const existing = unique.get(key);
+          if (!existing) return;
+          try {
+            const detail = await getRentalDetails(existing.id, existing.listingType);
+            if (detail) {
+              listingMap.set(key, detail);
+            }
+          } catch {
+            // Graceful fallback to Property #<propertyId>
+          }
+        }),
+      );
+    }
+
     unique.forEach((item, key) => {
       const match = listingMap.get(key);
       if (match) {
-        if (!item.imageUrl || item.imageUrl.startsWith('/') || item.imageUrl.startsWith('uploads/')) {
-          item.imageUrl = resolveItemImage({}, match, item);
-        }
-        if (!item.title || item.title === 'Residential Property') {
+        item.imageUrl = resolveItemImage({}, match);
+        if (!item.title || item.title === 'Residential Property' || item.title.startsWith('Property #')) {
           item.title = (typeof match.aboutProperty === 'string' ? match.aboutProperty : '')
             || (typeof (match as any).propertyTitle === 'string' ? (match as any).propertyTitle : '')
             || (typeof match.bedroomType === 'string' ? match.bedroomType : '')
@@ -532,7 +559,7 @@ async function loadCurrentUser(force = false): Promise<void> {
           item.location = parseLocation(match.location) || match.city || '';
         }
       } else if (!item.imageUrl || (!item.imageUrl.startsWith('http') && !item.imageUrl.startsWith('https'))) {
-        item.imageUrl = resolveMediaUrl(item.imageUrl) || getDeterministicPropertyPhoto(item.id);
+        item.imageUrl = resolveMediaUrl(item.imageUrl) || '';
       }
     });
 
@@ -584,7 +611,7 @@ async function addInterest(item: WatchlistItem): Promise<boolean> {
 
   const resolvedImg = (item.imageUrl && typeof item.imageUrl === 'string' && item.imageUrl.trim())
     ? resolveMediaUrl(item.imageUrl)
-    : getDeterministicPropertyPhoto(item.id);
+    : '';
 
   const addedItem: WatchlistItem = {
     ...item,
@@ -601,11 +628,32 @@ async function addInterest(item: WatchlistItem): Promise<boolean> {
   savePersistedData().catch(() => {});
   toastListeners.forEach(listener => listener({ item: addedItem, action: 'added' }));
 
-  // 2. Best-effort server sync if user is logged in
+  // 2. Sync toggle with server if user is logged in
   const session = sessionStore.getSession();
   if (session && session.user) {
     try {
-      await createPropertyInterest(item.id);
+      const result = await togglePropertyInterest(item.id);
+      if (result.isInterested && result.interest) {
+        const enrichedItem: WatchlistItem = {
+          ...addedItem,
+          status: result.interest.status ?? addedItem.status ?? 'OPEN',
+          assignedStaffId: result.interest.assignedStaffId ?? addedItem.assignedStaffId,
+          nextFollowupAt: result.interest.nextFollowupAt ?? addedItem.nextFollowupAt,
+          createdAt: result.interest.createdAt ?? addedItem.createdAt,
+          updatedAt: result.interest.updatedAt ?? addedItem.updatedAt,
+        };
+        itemMetadata.set(idStr, enrichedItem);
+        watchlistItems = [enrichedItem, ...watchlistItems.filter(existing => String(existing.id) !== idStr)];
+        notify();
+        savePersistedData().catch(() => {});
+      } else if (!result.isInterested) {
+        removedPropertyIds.add(idStr);
+        itemMetadata.delete(idStr);
+        watchlistItems = watchlistItems.filter(existing => String(existing.id) !== idStr);
+        notify();
+        savePersistedData().catch(() => {});
+        return false;
+      }
     } catch {
       // Local interest is preserved even if server request fails
     }
@@ -624,11 +672,11 @@ async function removeInterest(propertyId: Id): Promise<boolean> {
   notify();
   savePersistedData().catch(() => {});
 
-  // Best-effort server removal if logged in
+  // Best-effort server toggle-off if logged in
   const session = sessionStore.getSession();
   if (session && session.user) {
     try {
-      await removePropertyInterest(propertyId);
+      await togglePropertyInterest(propertyId);
     } catch {
       // Local removal is preserved
     }

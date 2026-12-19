@@ -218,7 +218,7 @@ export const SCREENS: Record<RootScreenName, ScreenMeta> = {
     component: LeaseListingsScreen,
   },
   RentDetail: {
-    title: 'Rental Details',
+    title: 'Property Details',
     web: '/rent/property/:id',
     stage: 4,
     component: RentDetailScreen,

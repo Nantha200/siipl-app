@@ -29,6 +29,7 @@ const theme: Theme = {
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: [
     'siipl://',
+    'https://infonest.co.in',
     'https://pms.santhoshinfinityinfra.com',
     'https://santhoshinfinityinfra.com',
   ],
@@ -78,20 +79,48 @@ export function RootNavigator() {
 
   React.useEffect(() => {
     let mounted = true;
-    restorePersistedSession().finally(() => {
+    const timeoutId = setTimeout(() => {
       if (mounted) {
         setSession(sessionStore.getSession());
         setIsRestored(true);
       }
-    });
+    }, 2500);
+
+    restorePersistedSession()
+      .catch(() => false)
+      .finally(() => {
+        clearTimeout(timeoutId);
+        if (mounted) {
+          setSession(sessionStore.getSession());
+          setIsRestored(true);
+        }
+      });
+
     const unsubscribe = sessionStore.subscribe(nextSession => {
       if (mounted) setSession(nextSession);
     });
     return () => {
       mounted = false;
+      clearTimeout(timeoutId);
       unsubscribe();
     };
   }, []);
+
+  const stackScreens = React.useMemo(
+    () =>
+      (Object.keys(SCREENS) as RootScreenName[]).map(name => (
+        <Stack.Screen
+          key={name}
+          name={name}
+          component={SCREENS[name].component}
+          options={({ route }) => ({
+            headerShown: name !== 'Onboarding' && name !== 'Legal',
+            title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
+          })}
+        />
+      )),
+    [],
+  );
 
   if (!isRestored) {
     return (
@@ -101,7 +130,6 @@ export function RootNavigator() {
     );
   }
 
-  const names = Object.keys(SCREENS) as RootScreenName[];
   const normalizedRole = normalizeUserRole(session?.user);
   const initialRoute = session
     ? getRoleLandingRoute(normalizedRole).name
@@ -115,17 +143,7 @@ export function RootNavigator() {
         <Stack.Screen name="Tabs" component={TabNavigator} options={{ headerShown: false }} />
         <Stack.Screen name="PmsAdminTabs" component={PmsTabNavigator} options={{ headerShown: false }} />
         <Stack.Screen name="PmsStaffTabs" component={PmsTabNavigator} options={{ headerShown: false }} />
-        {names.map(name => (
-          <Stack.Screen
-            key={name}
-            name={name}
-            component={SCREENS[name].component}
-            options={({ route }) => ({
-              headerShown: name !== 'Onboarding' && name !== 'Legal',
-              title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
-            })}
-          />
-        ))}
+        {stackScreens}
       </Stack.Navigator>
     </NavigationContainer>
   );

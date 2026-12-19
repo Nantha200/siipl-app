@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   Keyboard,
   KeyboardAvoidingView,
@@ -37,6 +38,7 @@ import type { RootStackParamList } from '../types/navigation';
 import { formatCurrency, formatSqft } from '../utils/format';
 import { mapsUrl, telUrl } from '../utils/links';
 import { isVideoMedia } from '../utils/media';
+import { buildPropertyShareMessage } from '../utils/propertyShare';
 import { FieldErrors, validateBookingRequest } from '../utils/validation';
 import { networkManager } from '../utils/network';
 import { isPropertyAvailableForCustomer } from '../utils/propertyOccupancyStore';
@@ -303,24 +305,53 @@ export function RentDetailScreen() {
 
   const handleShare = async () => {
     if (!property) return;
-    const isLeaseProp = (property.listingType || property.rentLeaseType || listingType) === 'LEASE';
-    const priceVal = isLeaseProp ? property.leaseAmount : property.monthlyRent;
-    const priceLabel = priceVal ? formatCurrency(priceVal) : 'Contact for Price';
-    const loc = [property.area, property.city].filter(Boolean).join(', ') || 'Bengaluru';
-    const propTitle =
+    const rawProp = property as unknown as Record<string, unknown>;
+    const title =
       property.aboutProperty ||
+      (typeof rawProp.title === 'string' && rawProp.title) ||
+      (typeof rawProp.propertyName === 'string' && rawProp.propertyName) ||
       property.bedroomType ||
       property.propertyType ||
-      (isLeaseProp ? 'Residential Lease' : 'Residential Property');
-    const shareUrl = `https://santhoshinfinityinfra.com/${isLeaseProp ? 'lease' : 'rent'}/${property.id}`;
+      'Property';
+    const city =
+      property.city ||
+      (typeof rawProp.locality === 'string' && rawProp.locality) ||
+      property.area ||
+      (typeof rawProp.location === 'string' && rawProp.location) ||
+      '';
+    const resolvedListingType = String(
+      property.listingType || property.rentLeaseType || listingType || 'RENT',
+    ).toUpperCase();
+    const isLeaseProp = resolvedListingType === 'LEASE';
+    const price =
+      (isLeaseProp ? property.leaseAmount : property.monthlyRent) ||
+      (typeof rawProp.price === 'number' || typeof rawProp.price === 'string'
+        ? rawProp.price
+        : '');
+    const shareUrl = `https://infonest.co.in/${isLeaseProp ? 'lease' : 'rent'}/${property.id}`;
+    const description =
+      (typeof rawProp.description === 'string' && rawProp.description) ||
+      (typeof rawProp.highlights === 'string' && rawProp.highlights) ||
+      property.aboutProperty ||
+      [property.bedroomType, property.furnishing, property.propertyType]
+        .filter(Boolean)
+        .join(' • ');
+    const sharePayload = buildPropertyShareMessage({
+      listingType: isLeaseProp ? 'LEASE' : 'RENT',
+      title,
+      city,
+      price,
+      description,
+      shareUrl,
+    });
+
     try {
-      await Share.share({
-        title: propTitle,
-        message: `${propTitle} (${isLeaseProp ? 'For Lease' : 'For Rent'})\nLocation: ${loc}\nPrice: ${priceLabel}\n\nView property: ${shareUrl}`,
-        url: shareUrl,
-      });
-    } catch {
-      // User cancelled or share sheet unavailable
+      await Share.share(sharePayload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to open the share sheet.';
+      if (!msg.toLowerCase().includes('dismiss') && !msg.toLowerCase().includes('cancel')) {
+        Alert.alert('Share unavailable', msg);
+      }
     }
   };
 
@@ -533,6 +564,7 @@ export function RentDetailScreen() {
               <View style={styles.topRightActionsRow}>
                 <Pressable
                   onPress={handleShare}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   style={styles.shareCircleBtn}
                   accessibilityRole="button"
                   accessibilityLabel="Share property">
@@ -1166,24 +1198,8 @@ export function RentDetailScreen() {
                   ) : null;
                 })()}
 
-                {/* Direct Enquiry & Schedule Visit Buttons */}
+                {/* Schedule Visit Button */}
                 <View style={styles.enquiryActionRow}>
-                  <Button
-                    label={isOccupied ? 'Currently Occupied' : isLease ? 'Enquire for Lease' : 'Enquire for Rent'}
-                    variant="outline"
-                    disabled={isOccupied}
-                    style={styles.flexBtn}
-                    onPress={() =>
-                      nav.navigate('Enquiry', {
-                        propertyId: property.id,
-                        propertyTitle: titleStr,
-                        listingType: isLease ? 'LEASE' : 'RENT',
-                        location: locationStr,
-                        price: (property.monthlyRent ?? property.leaseAmount) ?? undefined,
-                        propertyType: property.propertyType,
-                      })
-                    }
-                  />
                   <Button
                     label={isOccupied ? 'Not Available' : 'Schedule Visit'}
                     variant="secondary"
@@ -1270,23 +1286,17 @@ export function RentDetailScreen() {
             disabled={isOccupied}
             onPress={() => {
               if (isOccupied) return;
-              setBookingError(null);
-              setBookingSuccess(false);
-              const u = sessionStore.getUser();
-              if (u) {
-                setBookingForm(prev => ({
-                  ...prev,
-                  name: prev.name || u.name || '',
-                  phone: prev.phone || (u.phone ? u.phone.replace(/\D/g, '').slice(-10) : ''),
-                  email: prev.email || u.email || '',
-                }));
-              }
-              setShowBookingModal(true);
+              nav.navigate('SiteVisit', {
+                propertyId: property.id,
+                propertyTitle: titleStr,
+                listingType: isLease ? 'LEASE' : 'RENT',
+                location: locationStr,
+              });
             }}
             accessibilityRole="button"
-            accessibilityLabel="Reserve Property">
+            accessibilityLabel={isOccupied ? 'Currently Occupied' : 'Schedule Visit'}>
             <AppText variant="label" color={colors.white} style={styles.bottomReserveText}>
-              {isOccupied ? 'Currently Occupied' : isLease ? 'Reserve Lease' : 'Reserve Rental'}
+              {isOccupied ? 'Currently Occupied' : 'Schedule Visit'}
             </AppText>
             <Icon name="chevronRight" size={16} color={colors.white} />
           </Pressable>
@@ -1541,6 +1551,8 @@ const styles = StyleSheet.create({
     top: spacing.md,
     left: spacing.md,
     right: spacing.md,
+    zIndex: 20,
+    elevation: 6,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',

@@ -38,7 +38,7 @@ export const ENV = {
   API_ORIGIN: API_ORIGINS[ENV_NAME],
   API_BASE_URL: `${API_ORIGINS[ENV_NAME]}/api`,
   /** Set to the deployed public website origin before constructing links from token-only responses. */
-  PUBLIC_APP_ORIGIN: 'https://pms.santhoshinfinityinfra.com' as string | null,
+  PUBLIC_APP_ORIGIN: 'https://infonest.co.in' as string | null,
   REQUEST_TIMEOUT_MS: 20000,
   UPLOAD_TIMEOUT_MS: 120000,
   GET_RETRIES: 2,

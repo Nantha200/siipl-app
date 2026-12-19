@@ -1,7 +1,11 @@
 import React, { useMemo, useRef } from 'react';
 import { Alert, Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Icon } from './Icon';
+import { sessionStore } from '../api/auth';
 import { useWatchlist, type WatchlistItem } from '../api/watchlist';
+import type { RootStackParamList } from '../types/navigation';
 import { watchlistFly } from '../utils/watchlistFly';
 
 interface WatchlistHeartButtonProps {
@@ -58,7 +62,8 @@ export function WatchlistHeartButton({
   size = 38,
   iconSize = 18,
 }: WatchlistHeartButtonProps) {
-  const { isWatchlisted, toggleWatchlist, ready, error } = useWatchlist();
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { isWatchlisted, toggleWatchlist, ready } = useWatchlist();
   const active = isWatchlisted(item.id, item.listingType);
 
   const scaleAnim = useRef(new Animated.Value(1)).current;
@@ -71,6 +76,24 @@ export function WatchlistHeartButton({
   const btnRef = useRef<any>(null);
 
   const handlePress = async () => {
+    if (!sessionStore.isAuthenticated()) {
+      Alert.alert(
+        'Sign In Required',
+        'Please sign in as a customer to express interest and save properties.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Sign In',
+            onPress: () =>
+              nav.navigate('AuthPortal' as any, {
+                role: 'USER',
+                initialTab: 'login',
+              }),
+          },
+        ],
+      );
+      return;
+    }
     // Stop in-flight animations so rapid taps restart cleanly
     [scaleAnim, tiltAnim, pulseAnim, pulse2Anim, burstAnim, floatAnim].forEach((a) =>
       a.stopAnimation(),

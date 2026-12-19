@@ -1,9 +1,9 @@
 import { http } from './client';
 import { sessionStore } from './auth';
-import { toApiError } from './errors';
+import { ApiError, toApiError } from './errors';
 import type { Id, OwnerContactResponse } from '../types/api';
 
-/** Default free unlocks given to every customer upon initial login. */
+/** Default free unlocks given to every customer upon initial 24-hour window. */
 export const DEFAULT_FREE_UNLOCKS = 5;
 
 type StoreListener = () => void;
@@ -13,6 +13,9 @@ interface PersistedOwnerContactData {
   unlockedContacts: Record<string, OwnerContactResponse>;
   unlockedCount: number;
   remainingCount: number;
+  accessExpired?: boolean;
+  hasSeenInitialUnlockPopup?: boolean;
+  windowExpiresAt?: string;
   updatedAt: string;
 }
 
@@ -22,7 +25,6 @@ let _storageFilePath: string | null = null;
 function getBlobFs(): { fs: any; path: string } | null {
   try {
     if (!_blobFs) {
-       
       const rn = require('react-native-blob-util');
       _blobFs = (rn.default ?? rn)?.fs ?? null;
     }
@@ -36,10 +38,25 @@ function getBlobFs(): { fs: any; path: string } | null {
   }
 }
 
+export function isContactAccessActive(entry: OwnerContactResponse | null | undefined): boolean {
+  if (!entry) return false;
+  if (entry.accessActive === false) return false;
+  if (entry.expiresAt) {
+    const exp = Date.parse(entry.expiresAt);
+    if (!Number.isNaN(exp) && exp <= Date.now()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 class OwnerContactStore {
   private unlockedMap = new Map<string, OwnerContactResponse>();
   private unlockedCount = 0;
   private remainingCount = DEFAULT_FREE_UNLOCKS;
+  private accessExpired = false;
+  private initialUnlockPopupSeen = false;
+  private windowExpiresAt: string | undefined = undefined;
   private listeners = new Set<StoreListener>();
   private isLoaded = false;
   private currentUserId: string | number | null = null;
@@ -48,45 +65,93 @@ class OwnerContactStore {
     this.init();
   }
 
-  private getKey(propertyType: string, propertyId: Id): string {
-    const normType = String(propertyType || 'RENT').trim().toUpperCase();
-    return `${normType}_${String(propertyId)}`;
+  private getKey(propertyType: string, propertyId: Id, userId?: string | number | null): string {
+    const normType = normalizePropertyType(propertyType);
+    const uid = userId ?? sessionStore.getUser()?.id ?? 'guest';
+    return `${String(uid)}::${normType}:${String(propertyId)}`;
   }
 
   private async init() {
+    this.currentUserId = sessionStore.getUser()?.id ?? null;
     await this.loadFromDisk();
     sessionStore.subscribe(session => {
       const newUserId = session?.user?.id ?? null;
       if (newUserId !== this.currentUserId) {
         this.currentUserId = newUserId;
+        this.unlockedMap.clear();
+        this.unlockedCount = 0;
+        this.remainingCount = DEFAULT_FREE_UNLOCKS;
+        this.accessExpired = false;
+        this.initialUnlockPopupSeen = false;
+        this.windowExpiresAt = undefined;
         void this.loadFromDisk();
       }
     });
+  }
+
+  private pruneExpired(): boolean {
+    let pruned = false;
+    this.unlockedMap.forEach((entry, key) => {
+      if (!isContactAccessActive(entry)) {
+        this.unlockedMap.delete(key);
+        pruned = true;
+      }
+    });
+    if (this.windowExpiresAt) {
+      const exp = Date.parse(this.windowExpiresAt);
+      if (!Number.isNaN(exp) && exp <= Date.now()) {
+        this.accessExpired = true;
+      }
+    }
+    return pruned;
   }
 
   private async loadFromDisk() {
     const ctx = getBlobFs();
     if (!ctx) {
       this.isLoaded = true;
+      this.notify();
       return;
     }
 
     try {
+      const currentUserId = sessionStore.getUser()?.id ?? null;
+      if (currentUserId === null || currentUserId === undefined) {
+        this.unlockedMap.clear();
+        this.unlockedCount = 0;
+        this.remainingCount = DEFAULT_FREE_UNLOCKS;
+        this.accessExpired = false;
+        this.initialUnlockPopupSeen = false;
+        this.windowExpiresAt = undefined;
+        return;
+      }
+
       const exists = await ctx.fs.exists(ctx.path);
       if (exists) {
         const raw = await ctx.fs.readFile(ctx.path, 'utf8');
         const data: PersistedOwnerContactData = JSON.parse(raw);
-        const currentUser = sessionStore.getUser();
-        const currentUserId = currentUser?.id ?? null;
 
-        // If saved data belongs to the currently logged in user (or guest)
-        if (!data.userId || data.userId === currentUserId) {
+        if (
+          data.userId !== undefined &&
+          data.userId !== null &&
+          String(data.userId) === String(currentUserId)
+        ) {
           this.unlockedMap.clear();
           Object.entries(data.unlockedContacts || {}).forEach(([key, value]) => {
-            this.unlockedMap.set(key, value);
+            if (isContactAccessActive(value)) {
+              this.unlockedMap.set(key, value);
+            }
           });
-          this.unlockedCount = typeof data.unlockedCount === 'number' ? data.unlockedCount : this.unlockedMap.size;
-          this.remainingCount = Math.max(0, DEFAULT_FREE_UNLOCKS - this.unlockedCount);
+          this.unlockedCount =
+            typeof data.unlockedCount === 'number' ? data.unlockedCount : this.unlockedMap.size;
+          this.remainingCount =
+            typeof data.remainingCount === 'number'
+              ? Math.max(0, data.remainingCount)
+              : Math.max(0, DEFAULT_FREE_UNLOCKS - this.unlockedCount);
+          this.accessExpired = Boolean(data.accessExpired);
+          this.initialUnlockPopupSeen = Boolean(data.hasSeenInitialUnlockPopup);
+          this.windowExpiresAt = data.windowExpiresAt;
+          this.pruneExpired();
         }
       }
     } catch {
@@ -103,11 +168,15 @@ class OwnerContactStore {
       if (!ctx) return;
       try {
         const currentUser = sessionStore.getUser();
+        if (!currentUser?.id) return;
         const payload: PersistedOwnerContactData = {
-          userId: currentUser?.id ?? null,
+          userId: currentUser.id,
           unlockedContacts: Object.fromEntries(this.unlockedMap.entries()),
           unlockedCount: this.unlockedCount,
           remainingCount: this.remainingCount,
+          accessExpired: this.accessExpired,
+          hasSeenInitialUnlockPopup: this.initialUnlockPopupSeen,
+          windowExpiresAt: this.windowExpiresAt,
           updatedAt: new Date().toISOString(),
         };
         await ctx.fs.writeFile(ctx.path, JSON.stringify(payload), 'utf8');
@@ -135,32 +204,79 @@ class OwnerContactStore {
   }
 
   public isUnlocked(propertyType: string, propertyId: Id): boolean {
-    const key = this.getKey(propertyType, propertyId);
-    return this.unlockedMap.has(key);
+    return Boolean(this.getUnlockedContact(propertyType, propertyId));
   }
 
   public getUnlockedContact(propertyType: string, propertyId: Id): OwnerContactResponse | null {
     const key = this.getKey(propertyType, propertyId);
-    return this.unlockedMap.get(key) ?? null;
+    const entry = this.unlockedMap.get(key);
+    if (!entry) return null;
+    if (!isContactAccessActive(entry)) {
+      this.unlockedMap.delete(key);
+      if (entry.expiresAt) {
+        const exp = Date.parse(entry.expiresAt);
+        if (!Number.isNaN(exp) && exp <= Date.now()) {
+          this.accessExpired = true;
+        }
+      }
+      this.saveToDisk();
+      return null;
+    }
+    return entry;
   }
 
   public getQuota(): { unlockedCount: number; remainingCount: number } {
     const unlockedCount = this.unlockedCount > 0 ? this.unlockedCount : this.unlockedMap.size;
-    const remainingCount = Math.max(0, DEFAULT_FREE_UNLOCKS - unlockedCount);
+    const remainingCount =
+      typeof this.remainingCount === 'number'
+        ? Math.max(0, Math.min(DEFAULT_FREE_UNLOCKS, this.remainingCount))
+        : Math.max(0, DEFAULT_FREE_UNLOCKS - unlockedCount);
     return {
       unlockedCount,
       remainingCount,
     };
   }
 
+  public isAccessExpired(): boolean {
+    this.pruneExpired();
+    return this.accessExpired;
+  }
+
+  public markAccessExpired() {
+    this.accessExpired = true;
+    this.unlockedMap.clear();
+    this.saveToDisk();
+    this.notify();
+  }
+
+  public hasSeenInitialUnlockPopup(): boolean {
+    return this.initialUnlockPopupSeen;
+  }
+
+  public markInitialUnlockPopupSeen() {
+    this.initialUnlockPopupSeen = true;
+    this.saveToDisk();
+  }
+
   public canUnlock(propertyType: string, propertyId: Id): boolean {
     if (this.isUnlocked(propertyType, propertyId)) return true;
+    if (this.isAccessExpired()) return false;
     return this.getQuota().remainingCount > 0;
   }
 
   public registerUnlockedContact(response: OwnerContactResponse) {
     const key = this.getKey(response.propertyType, response.propertyId);
-    this.unlockedMap.set(key, response);
+    if (isContactAccessActive(response)) {
+      this.unlockedMap.set(key, response);
+      this.accessExpired = false;
+    } else {
+      this.unlockedMap.delete(key);
+      this.accessExpired = true;
+    }
+
+    if (response.expiresAt) {
+      this.windowExpiresAt = response.expiresAt;
+    }
 
     if (typeof response.unlockedCount === 'number') {
       this.unlockedCount = response.unlockedCount;
@@ -169,7 +285,7 @@ class OwnerContactStore {
     }
 
     if (typeof response.remainingCount === 'number') {
-      this.remainingCount = response.remainingCount;
+      this.remainingCount = Math.max(0, response.remainingCount);
     } else {
       this.remainingCount = Math.max(0, DEFAULT_FREE_UNLOCKS - this.unlockedCount);
     }
@@ -182,6 +298,9 @@ class OwnerContactStore {
     this.unlockedMap.clear();
     this.unlockedCount = 0;
     this.remainingCount = DEFAULT_FREE_UNLOCKS;
+    this.accessExpired = false;
+    this.initialUnlockPopupSeen = false;
+    this.windowExpiresAt = undefined;
     this.saveToDisk();
     this.notify();
   }
@@ -190,29 +309,37 @@ class OwnerContactStore {
 export const ownerContactStore = new OwnerContactStore();
 
 /**
- * Normalizes propertyType to the backend expected enum:
- * 'RENT', 'LEASE', or 'SALE'
+ * Normalizes propertyType to the backend OwnerContactAccessController enum:
+ * strictly 'RENT' or 'LEASE' (uppercase).
  */
-export function normalizePropertyType(rawType?: string | null): string {
+export function normalizePropertyType(rawType?: string | null): 'RENT' | 'LEASE' {
   const upper = String(rawType || 'RENT').trim().toUpperCase();
   if (upper.includes('LEASE')) return 'LEASE';
-  if (upper.includes('SALE') || upper.includes('BUY')) return 'SALE';
   return 'RENT';
 }
 
 /**
  * Unlocks the property owner contact by calling:
- * POST https://pmsapi.santhoshinfinityinfra.com/api/owner-contact/unlock/{propertyType}/{propertyId}
+ * POST /api/owner-contact/unlock/{propertyType}/{propertyId}
  */
 export async function unlockPropertyOwnerContact(
   rawPropertyType: string,
   propertyId: Id,
 ): Promise<OwnerContactResponse> {
-  const propertyType = normalizePropertyType(rawPropertyType);
-  const cleanId = typeof propertyId === 'number' ? propertyId : parseInt(String(propertyId), 10);
+  if (!sessionStore.isAuthenticated()) {
+    throw new ApiError(
+      'client',
+      'Please sign in to unlock owner contact details.',
+      401,
+    );
+  }
 
-  if (isNaN(cleanId) || cleanId <= 0) {
-    throw new Error(`Invalid property ID: ${propertyId}`);
+  const propertyType = normalizePropertyType(rawPropertyType);
+  const cleanId =
+    typeof propertyId === 'number' ? propertyId : parseInt(String(propertyId), 10);
+
+  if (!Number.isFinite(cleanId) || cleanId <= 0) {
+    throw new ApiError('client', `Invalid property ID: ${String(propertyId)}`, 400);
   }
 
   try {
@@ -224,7 +351,6 @@ export async function unlockPropertyOwnerContact(
     ownerContactStore.registerUnlockedContact(data);
     return data;
   } catch (error) {
-    const apiErr = toApiError(error);
-    throw apiErr;
+    throw toApiError(error);
   }
 }

@@ -98,21 +98,50 @@ export interface UserEnquiryPayload {
   enquiryMessage: string;
 }
 
-/** Legacy & Flexible Enquiry Payload that normalizes to UserEnquiryPayload */
+export type UserEnquiryPropertyType =
+  | 'Apartment'
+  | 'Independent house'
+  | 'Villa'
+  | 'PG'
+  | 'Room'
+  | 'Other residential property';
+
+export type BedroomPreference =
+  | '1 BHK'
+  | '2 BHK'
+  | '3 BHK'
+  | '4+ BHK'
+  | 'NO PREFERENCE';
+
+export type PreferredFor = 'BOYS' | 'GIRLS' | 'FAMILIES';
+export type PreferredContactMethod = 'PHONE' | 'EMAIL' | 'BOTH';
+
+export interface UserEnquiryResponse {
+  success?: boolean;
+  message?: string;
+  enquiryReference?: string;
+  status?: string;
+  submittedAt?: string;
+}
+
+/** Legacy & Flexible Enquiry Payload that normalizes to UserEnquiryPayload or General Enquiry */
 export interface EnquiryPayload {
   name: string;
   phone: string;
   email: string;
   message: string;
   location?: string;
+  projectId?: Id;
   propertyId?: Id;
-  enquiryType?: 'RENT' | 'LEASE' | string;
-  lookingFor?: string;
+  enquiryType?: 'RENT' | 'LEASE' | 'GENERAL' | string;
+  lookingFor?: 'RENT' | 'LEASE' | string;
   propertyType?: string;
   bedroomPreference?: string;
   monthlyBudget?: number;
   preferredMoveInDate?: string;
   numberOfOccupants?: number;
+  preferredFor?: string;
+  preferredContactMethod?: string;
   preferredCity?: string;
 }
 

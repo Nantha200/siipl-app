@@ -42,7 +42,11 @@ export function RentalSubmitScreen() {
   const initialLookingFor = route.params?.initialLookingFor || route.params?.lookingFor || 'RENT';
   const [currentSession, setCurrentSession] = useState(sessionStore.getSession());
   useEffect(() => sessionStore.subscribe(setCurrentSession), []);
-  const isOwner = currentSession?.user?.role === 'OWNER' || currentSession?.user?.role === 'ADMIN';
+  const canSubmitListing = Boolean(
+    currentSession?.token &&
+      currentSession?.user &&
+      ['OWNER', 'ADMIN', 'CUSTOMER'].includes(String(currentSession.user.role || '').toUpperCase()),
+  );
 
   const { width } = useWindowDimensions();
   // Calculate thumbnail size dynamically so exactly 3 columns fit on any screen without overflowing
@@ -66,6 +70,7 @@ export function RentalSubmitScreen() {
     aboutProperty: '',
     description: '',
     area: '',
+    fullAddress: '',
     city: 'Coimbatore',
     state: 'Tamil Nadu',
     pincode: '',
@@ -293,7 +298,7 @@ export function RentalSubmitScreen() {
     Linking.openURL(telUrl(SIIPL_SUPPORT_PHONE)).catch(() => {});
   };
 
-  if (!isOwner) {
+  if (!canSubmitListing) {
     return (
       <Screen>
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xl }}>
@@ -309,16 +314,22 @@ export function RentalSubmitScreen() {
             <Icon name="shield" size={36} color={colors.primary} />
           </View>
           <AppText variant="h2" color={colors.ink} align="center" style={{ marginBottom: spacing.xs, fontWeight: '800' }}>
-            Property Owner Access Only
+            Sign In Required
           </AppText>
           <AppText variant="body" color={colors.muted} align="center" style={{ lineHeight: 20, marginBottom: spacing.lg }}>
-            Only verified Property Owners can list properties for Rent or Lease. Regular customer accounts cannot list properties.
+            Please sign in with your Customer or Property Owner account to list a property for Rent or Lease.
           </AppText>
           <Button
-            label="Log In as Property Owner"
+            label="Sign In / Register"
             variant="primary"
-            onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'RentalSubmit' })}
+            onPress={() => nav.navigate('AuthPortal', { role: 'USER', initialTab: 'login' })}
             style={{ width: '100%', maxWidth: 280 }}
+          />
+          <Button
+            label="Log In as Property Owner"
+            variant="outline"
+            onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'RentalSubmit' })}
+            style={{ width: '100%', maxWidth: 280, marginTop: spacing.sm }}
           />
           <Button
             label="Back to Dashboard"
@@ -581,6 +592,13 @@ export function RentalSubmitScreen() {
             if (errors.area) setErrors(e => ({ ...e, area: undefined }));
           }}
           error={errors.area}
+        />
+
+        <TextField
+          label="Full Property Address"
+          placeholder="Door no, street name, landmark"
+          value={prop.fullAddress}
+          onChangeText={t => setProp(p => ({ ...p, fullAddress: t }))}
         />
 
         <TextField

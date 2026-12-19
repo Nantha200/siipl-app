@@ -110,27 +110,47 @@ export function RentListingsScreen() {
           ) : null}
         </View>
 
-        {/* Search Input Bar */}
-        <View style={styles.searchBar}>
-          <Icon name="search" size={18} color={colors.muted} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search locality, BHK, or property type..."
-            placeholderTextColor={colors.muted}
-            style={styles.searchInput}
-            clearButtonMode="while-editing"
-          />
-          {searchQuery.length > 0 ? (
-            <Pressable
-              onPress={() => setSearchQuery('')}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search text">
-              <AppText variant="caption" color={colors.muted} style={styles.clearBtn}>
-                Clear
-              </AppText>
-            </Pressable>
-          ) : null}
+        {/* Search Input Bar + Enquire Button */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={[styles.searchBar, { flex: 1 }]}>
+            <Icon name="search" size={18} color={colors.muted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search locality, BHK, or property type..."
+              placeholderTextColor={colors.muted}
+              style={styles.searchInput}
+              clearButtonMode="while-editing"
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable
+                onPress={() => setSearchQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search text">
+                <AppText variant="caption" color={colors.muted} style={styles.clearBtn}>
+                  Clear
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={() => nav.navigate('Enquiry', { listingType: 'RENT' })}
+            accessibilityRole="button"
+            accessibilityLabel="Enquire Now"
+            style={{
+              backgroundColor: '#940106',
+              borderRadius: radius.pill,
+              paddingHorizontal: 14,
+              height: 42,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+            }}>
+            <Icon name="mail" size={14} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '800', fontSize: 12 }}>
+              Enquire
+            </AppText>
+          </Pressable>
         </View>
 
         {/* Filter Chips */}

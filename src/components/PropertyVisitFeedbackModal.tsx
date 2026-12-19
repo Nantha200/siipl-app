@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { type ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -47,6 +47,7 @@ export function PropertyVisitFeedbackModal({
   const [visitDetails, setVisitDetails] = useState<PropertyVisitFeedbackDetail | null>(null);
   const [wantsToProceed, setWantsToProceed] = useState<boolean | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [feedbackLinkExpired, setFeedbackLinkExpired] = useState(false);
   const [loadRetryable, setLoadRetryable] = useState(false);
   const submitInFlight = useRef(false);
@@ -148,56 +149,58 @@ export function PropertyVisitFeedbackModal({
       animationType="fade"
       onRequestClose={handleClose}>
       <View style={styles.overlay}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={() => {
-            Keyboard.dismiss();
-            handleClose();
-          }}
-        />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.keyboardAvoidingWrap}>
-          <View style={styles.sheet}>
-            {/* Header */}
-            <View style={styles.headerRow}>
-              <View style={styles.titleWrap}>
-                <Text style={styles.title}>Property Visit Feedback</Text>
-                {propertyTitle ? (
-                  <Text style={styles.subtitle} numberOfLines={1}>
-                    {propertyTitle}
-                  </Text>
-                ) : null}
-              </View>
-              <Pressable onPress={handleClose} disabled={submitting} hitSlop={8} style={styles.closeBtn}>
-                <Icon name="x" size={18} color={colors.muted} />
-              </Pressable>
-            </View>
-
-            {isDone ? (
-              <View style={styles.successBox}>
-                <View style={styles.successIconCircle}>
-                  <Icon name="check" size={28} color={colors.success} />
+          <ScrollView
+            ref={scrollViewRef}
+            style={styles.overlayScroll}
+            contentContainerStyle={styles.overlayScrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => {
+                Keyboard.dismiss();
+                handleClose();
+              }}
+            />
+            <View style={styles.sheet}>
+              {/* Header */}
+              <View style={styles.headerRow}>
+                <View style={styles.titleWrap}>
+                  <Text style={styles.title}>Property Visit Feedback</Text>
+                  {propertyTitle ? (
+                    <Text style={styles.subtitle} numberOfLines={1}>
+                      {propertyTitle}
+                    </Text>
+                  ) : null}
                 </View>
-                <Text style={styles.successTitle}>Thank You!</Text>
-                <Text style={styles.successDesc}>
-                  Your feedback helps us continuously improve property inspections.
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Close feedback confirmation"
-                  style={styles.doneButton}
-                  onPress={handleClose}>
-                  <Text style={styles.doneButtonText}>Done</Text>
+                <Pressable onPress={handleClose} disabled={submitting} hitSlop={8} style={styles.closeBtn}>
+                  <Icon name="x" size={18} color={colors.muted} />
                 </Pressable>
               </View>
-            ) : (
-              <ScrollView
-                style={styles.bodyScroll}
-                contentContainerStyle={styles.bodyScrollContent}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-                bounces={false}>
+
+              {isDone ? (
+                <View style={styles.successBox}>
+                  <View style={styles.successIconCircle}>
+                    <Icon name="check" size={28} color={colors.success} />
+                  </View>
+                  <Text style={styles.successTitle}>Thank You!</Text>
+                  <Text style={styles.successDesc}>
+                    Your feedback helps us continuously improve property inspections.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close feedback confirmation"
+                    style={styles.doneButton}
+                    onPress={handleClose}>
+                    <Text style={styles.doneButtonText}>Done</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.body}>
                 {errorMsg ? (
                   <View style={styles.errorBanner}>
                     <Icon name="alert" size={16} color={colors.error} />
@@ -254,13 +257,15 @@ export function PropertyVisitFeedbackModal({
                     );
                   })}
                 </View>
-                <Text style={styles.ratingHint}>
-                  {rating === 5 && '🌟 Outstanding service!'}
-                  {rating === 4 && '👍 Very good walkthrough.'}
-                  {rating === 3 && '👌 Satisfactory inspection.'}
-                  {rating === 2 && '👎 Needs improvement.'}
-                  {rating === 1 && '⚠️ Poor experience.'}
-                </Text>
+                {rating > 0 ? (
+                  <Text style={styles.ratingHint}>
+                    {rating === 5 && '🌟 Outstanding service!'}
+                    {rating === 4 && '👍 Very good walkthrough.'}
+                    {rating === 3 && '👌 Satisfactory inspection.'}
+                    {rating === 2 && '👎 Needs improvement.'}
+                    {rating === 1 && '⚠️ Poor experience.'}
+                  </Text>
+                ) : null}
 
                 {/* Feedback text */}
                 <Text style={styles.label}>Would you like to proceed with this property?</Text>
@@ -300,6 +305,11 @@ export function PropertyVisitFeedbackModal({
                   editable={!submitting}
                   value={comments}
                   onChangeText={setComments}
+                  onFocus={() => {
+                    setTimeout(() => {
+                      scrollViewRef.current?.scrollToEnd({ animated: true });
+                    }, 120);
+                  }}
                   maxLength={400}
                 />
 
@@ -317,9 +327,10 @@ export function PropertyVisitFeedbackModal({
                     <Text style={styles.submitBtnText}>Submit Feedback</Text>
                   )}
                 </Pressable>
-              </ScrollView>
-            )}
-          </View>
+                </View>
+              )}
+            </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </View>
     </Modal>
@@ -330,32 +341,29 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.md,
   },
   keyboardAvoidingWrap: {
+    flex: 1,
     width: '100%',
-    alignItems: 'center',
+  },
+  overlayScroll: {
+    flex: 1,
+    width: '100%',
+  },
+  overlayScrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
-    maxHeight: '88%',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.lg,
   },
   sheet: {
     width: '100%',
     maxWidth: 400,
-    maxHeight: '100%',
     backgroundColor: '#FFFFFF',
     borderRadius: radius.xl,
     padding: spacing.lg,
-    paddingBottom: spacing.sm,
-    overflow: 'hidden',
     ...shadow.modal,
-  },
-  bodyScroll: {
-    width: '100%',
-  },
-  bodyScrollContent: {
-    paddingBottom: spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
@@ -399,6 +407,9 @@ const styles = StyleSheet.create({
     gap: 8,
     marginVertical: spacing.sm,
   },
+  starRowCompact: {
+    marginVertical: 2,
+  },
   starTouch: {
     padding: 6,
     borderRadius: 20,
@@ -418,6 +429,9 @@ const styles = StyleSheet.create({
     color: colors.primary,
     marginBottom: spacing.md,
   },
+  ratingHintCompact: {
+    marginBottom: spacing.xs,
+  },
   textInput: {
     borderWidth: 1,
     borderColor: colors.line,
@@ -429,12 +443,19 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     marginBottom: spacing.lg,
   },
+  textInputCompact: {
+    minHeight: 60,
+    marginBottom: spacing.sm,
+  },
   submitBtn: {
     backgroundColor: colors.primary,
     borderRadius: radius.md,
     paddingVertical: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  submitBtnCompact: {
+    paddingVertical: spacing.sm,
   },
   submitBtnDisabled: {
     opacity: 0.6,
@@ -472,6 +493,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
     marginBottom: spacing.md,
+  },
+  proceedRowCompact: {
+    marginBottom: spacing.xs,
   },
   proceedOption: {
     flex: 1,

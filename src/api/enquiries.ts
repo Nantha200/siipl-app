@@ -1,108 +1,255 @@
-import { EnquiryPayload } from '../types/api';
-import { ApiError } from './errors';
+import type {
+  BedroomPreference,
+  EnquiryPayload,
+  PreferredContactMethod,
+  PreferredFor,
+  UserEnquiryPropertyType,
+  UserEnquiryResponse,
+} from '../types/api';
+import { ApiError, toApiError } from './errors';
 import { apiPost } from './client';
 
+export const USER_ENQUIRY_PROPERTY_TYPES: readonly UserEnquiryPropertyType[] = [
+  'Apartment',
+  'Independent house',
+  'Villa',
+  'PG',
+  'Room',
+  'Other residential property',
+] as const;
+
+export const BEDROOM_PREFERENCES: readonly BedroomPreference[] = [
+  '1 BHK',
+  '2 BHK',
+  '3 BHK',
+  '4+ BHK',
+  'NO PREFERENCE',
+] as const;
+
+export const PREFERRED_FOR_OPTIONS: readonly PreferredFor[] = [
+  'BOYS',
+  'GIRLS',
+  'FAMILIES',
+] as const;
+
+export const PREFERRED_CONTACT_METHODS: readonly PreferredContactMethod[] = [
+  'PHONE',
+  'EMAIL',
+  'BOTH',
+] as const;
+
+const MOBILE_RE = /^\+?[0-9][0-9\s()-]{6,23}$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
- * Normalizes property category to a valid architectural propertyType recognized by the backend:
- * 'Apartment', 'Independent House', 'Villa', 'Commercial', 'Plot'.
- * Never returns 'RENT' or 'LEASE' as propertyType (which causes "Please select a valid property type.").
+ * Normalizes propertyType strictly to one of the 6 backend-accepted UserEnquiryService values:
+ * 'Apartment' | 'Independent house' | 'Villa' | 'PG' | 'Room' | 'Other residential property'.
  */
-export function resolveValidPropertyType(propertyType?: string, textContext?: string): string {
+export function resolveValidPropertyType(
+  propertyType?: string,
+  textContext?: string,
+): UserEnquiryPropertyType {
   const norm = (propertyType || '').trim();
   const upper = norm.toUpperCase();
-  if (upper === 'VILLA') return 'Villa';
-  if (upper === 'INDEPENDENT HOUSE' || upper === 'HOUSE' || upper === 'INDIVIDUAL HOUSE') return 'Independent House';
   if (upper === 'APARTMENT' || upper === 'FLAT') return 'Apartment';
-  if (upper === 'COMMERCIAL' || upper === 'OFFICE' || upper === 'SHOP') return 'Commercial';
-  if (upper === 'PLOT' || upper === 'LAND') return 'Plot';
+  if (
+    upper === 'INDEPENDENT HOUSE' ||
+    upper === 'HOUSE' ||
+    upper === 'INDIVIDUAL HOUSE'
+  ) {
+    return 'Independent house';
+  }
+  if (upper === 'VILLA') return 'Villa';
+  if (upper === 'PG' || upper === 'PAYING GUEST') return 'PG';
+  if (upper === 'ROOM' || upper === 'SINGLE ROOM') return 'Room';
+  if (upper === 'OTHER RESIDENTIAL PROPERTY') return 'Other residential property';
 
   const text = `${textContext || ''} ${norm}`.toLowerCase();
   if (text.includes('villa')) return 'Villa';
-  if (text.includes('house') || text.includes('independent')) return 'Independent House';
-  if (text.includes('commercial') || text.includes('office') || text.includes('shop')) return 'Commercial';
-  if (text.includes('plot') || text.includes('land')) return 'Plot';
+  if (text.includes('independent') || text.includes('house')) return 'Independent house';
+  if (/\bpg\b/.test(text) || text.includes('paying guest')) return 'PG';
+  if (/\broom\b/.test(text)) return 'Room';
   if (text.includes('apartment') || text.includes('flat')) return 'Apartment';
+  if (text.includes('commercial') || text.includes('plot') || text.includes('land')) {
+    return 'Other residential property';
+  }
 
   return 'Apartment';
 }
 
+function normalizeBedroomPreference(value?: string): BedroomPreference | undefined {
+  if (!value || !value.trim()) return undefined;
+  const upper = value.trim().toUpperCase().replace(/\s+/g, ' ');
+  if (upper === '1 BHK' || upper === '1BHK') return '1 BHK';
+  if (upper === '2 BHK' || upper === '2BHK') return '2 BHK';
+  if (upper === '3 BHK' || upper === '3BHK') return '3 BHK';
+  if (upper === '4+ BHK' || upper === '4+BHK' || upper === '4 BHK' || upper === '5 BHK') {
+    return '4+ BHK';
+  }
+  if (upper === 'NO PREFERENCE') return 'NO PREFERENCE';
+  return undefined;
+}
+
+function normalizePreferredFor(value?: string): PreferredFor | undefined {
+  if (!value || !value.trim()) return undefined;
+  const upper = value.trim().toUpperCase();
+  if (upper === 'BOYS' || upper === 'GIRLS' || upper === 'FAMILIES') return upper;
+  return undefined;
+}
+
+function normalizePreferredContactMethod(
+  value?: string,
+): PreferredContactMethod | undefined {
+  if (!value || !value.trim()) return undefined;
+  const upper = value.trim().toUpperCase();
+  if (upper === 'PHONE' || upper === 'EMAIL' || upper === 'BOTH') return upper;
+  return undefined;
+}
+
+function formatMobileNumber(phone: string): string {
+  const trimmed = phone.trim();
+  const compact = trimmed.replace(/\s+/g, '');
+  if (!compact.startsWith('+')) {
+    if (/^\d{10}$/.test(compact)) return `+91${compact}`;
+    if (/^91\d{10}$/.test(compact)) return `+${compact}`;
+  }
+  return trimmed;
+}
+
 /**
- * POST /api/user-enquiries (PMS API specification).
- * Automatically formats phone number and maps payload fields according to backend OpenAPI schema.
+ * Submits either:
+ * - General / project enquiry (`POST /api/enquiries`) when `enquiryType === 'GENERAL'` or `projectId` is set, OR
+ * - Rent/Lease customer requirement enquiry (`POST /api/user-enquiries`) with exact backend schema.
  */
 export async function createEnquiry(
   payload: EnquiryPayload,
   options: { requireSuccessFlag?: boolean } = {},
-): Promise<unknown> {
-  if (!payload.name.trim() || !payload.phone.trim() || !payload.email.trim() || !payload.message.trim()) {
-    throw new ApiError('client', 'Name, phone number, email, and message are required for an enquiry.');
+): Promise<UserEnquiryResponse> {
+  const name = payload.name.trim();
+  const email = payload.email.trim();
+  const phone = payload.phone.trim();
+  const message = payload.message.trim();
+
+  if (!name || !phone || !email) {
+    throw new ApiError('client', 'Name, phone number, and email are required.');
   }
 
-  let cleanMobile = payload.phone.trim().replace(/\s+/g, '');
-  if (!cleanMobile.startsWith('+')) {
-    if (cleanMobile.length === 10) cleanMobile = '+91' + cleanMobile;
-    else if (cleanMobile.startsWith('91')) cleanMobile = '+' + cleanMobile;
+  const isGeneralOrProject =
+    payload.projectId !== undefined ||
+    String(payload.enquiryType || '').toUpperCase() === 'GENERAL';
+
+  if (isGeneralOrProject && !payload.lookingFor) {
+    const generalPayload: Record<string, unknown> = {
+      name,
+      phone,
+      email,
+      ...(payload.location?.trim() ? { location: payload.location.trim() } : {}),
+      ...(message ? { message: message.slice(0, 1000) } : {}),
+      ...(payload.projectId !== undefined ? { projectId: payload.projectId } : {}),
+    };
+    try {
+      return (await apiPost<UserEnquiryResponse>('/enquiries', generalPayload)) ?? {};
+    } catch (error) {
+      throw toApiError(error);
+    }
   }
 
-  const resolvedListingType: 'RENT' | 'LEASE' =
-    String(payload.lookingFor || payload.enquiryType || '').toUpperCase().includes('LEASE') ||
+  const mobileNumber = formatMobileNumber(phone);
+  if (!MOBILE_RE.test(mobileNumber)) {
+    throw new ApiError(
+      'client',
+      'Please enter a valid mobile number (7 to 24 digits).',
+      400,
+    );
+  }
+
+  const preferredCity = (payload.preferredCity || payload.location || '').trim();
+  if (!preferredCity) {
+    throw new ApiError('client', 'Preferred city is required.', 400);
+  }
+
+  const resolvedLookingFor: 'RENT' | 'LEASE' =
+    String(payload.lookingFor || payload.enquiryType || '')
+      .toUpperCase()
+      .includes('LEASE') ||
     String(payload.propertyType || '').toUpperCase() === 'LEASE'
       ? 'LEASE'
       : 'RENT';
 
   const validPropType = resolveValidPropertyType(
-    payload.propertyType && payload.propertyType !== 'RENT' && payload.propertyType !== 'LEASE'
+    payload.propertyType &&
+      payload.propertyType !== 'RENT' &&
+      payload.propertyType !== 'LEASE'
       ? payload.propertyType
       : undefined,
-    `${payload.message} ${payload.preferredCity || ''} ${payload.location || ''}`
+    `${message} ${preferredCity}`,
   );
 
-  // PMS schema strictly requires propertyType to be an architectural type ('Apartment', 'Villa', etc.),
-  // while lookingFor/listingType/purpose holds 'RENT' | 'LEASE'.
-  const pmsPayload = {
-    customerName: payload.name.trim(),
-    email: payload.email.trim(),
-    mobileNumber: cleanMobile,
-    lookingFor: resolvedListingType,
-    preferredCity: payload.preferredCity || payload.location || 'Coimbatore',
-    propertyType: validPropType,
-    propertyCategory: validPropType,
-    listingType: resolvedListingType,
-    purpose: resolvedListingType,
-    bedroomPreference: payload.bedroomPreference,
-    monthlyBudget: payload.monthlyBudget,
-    numberOfOccupants: payload.numberOfOccupants,
-    preferredMoveInDate: payload.preferredMoveInDate,
-    enquiryMessage: payload.message.trim(),
-    ...(payload.propertyId != null ? { propertyId: Number(payload.propertyId) } : {}),
-  };
-
-  let data: any;
-  try {
-    data = await apiPost<unknown>('/user-enquiries', pmsPayload);
-  } catch (error) {
-    try {
-      data = await apiPost<unknown>('/enquiries', {
-        ...payload,
-        propertyType: validPropType,
-        propertyCategory: validPropType,
-        listingType: resolvedListingType,
-        purpose: resolvedListingType,
-      });
-    } catch {
-      throw error;
+  const moveInDate = (payload.preferredMoveInDate || '').trim();
+  if (moveInDate) {
+    if (!ISO_DATE_RE.test(moveInDate)) {
+      throw new ApiError('client', 'Preferred move-in date must be YYYY-MM-DD.', 400);
     }
-  }
-
-  if (options.requireSuccessFlag) {
-    const body = (data && typeof data === 'object' ? data : {}) as { success?: unknown; message?: unknown };
-    if (!body.success) {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (moveInDate < todayIso) {
       throw new ApiError(
         'client',
-        typeof body.message === 'string' && body.message ? body.message : 'Failed to submit enquiry.',
+        'Preferred move-in date must be today or a future date.',
+        400,
       );
     }
   }
+
+  const bedroomPreference = normalizeBedroomPreference(payload.bedroomPreference);
+  const preferredFor = normalizePreferredFor(payload.preferredFor);
+  const preferredContactMethod = normalizePreferredContactMethod(
+    payload.preferredContactMethod,
+  );
+  const monthlyBudget =
+    typeof payload.monthlyBudget === 'number' &&
+    Number.isFinite(payload.monthlyBudget) &&
+    payload.monthlyBudget > 0
+      ? payload.monthlyBudget
+      : undefined;
+  const numberOfOccupants =
+    typeof payload.numberOfOccupants === 'number' &&
+    Number.isInteger(payload.numberOfOccupants) &&
+    payload.numberOfOccupants > 0
+      ? payload.numberOfOccupants
+      : undefined;
+
+  const pmsPayload: Record<string, unknown> = {
+    customerName: name,
+    email,
+    mobileNumber,
+    lookingFor: resolvedLookingFor,
+    preferredCity,
+    propertyType: validPropType,
+    ...(bedroomPreference ? { bedroomPreference } : {}),
+    ...(monthlyBudget !== undefined ? { monthlyBudget } : {}),
+    ...(moveInDate ? { preferredMoveInDate: moveInDate } : {}),
+    ...(numberOfOccupants !== undefined ? { numberOfOccupants } : {}),
+    ...(preferredFor ? { preferredFor } : {}),
+    ...(preferredContactMethod ? { preferredContactMethod } : {}),
+    ...(message ? { enquiryMessage: message.slice(0, 1000) } : {}),
+  };
+
+  let data: UserEnquiryResponse;
+  try {
+    data = (await apiPost<UserEnquiryResponse>('/user-enquiries', pmsPayload)) ?? {};
+  } catch (error) {
+    throw toApiError(error);
+  }
+
+  if (options.requireSuccessFlag && data.success === false) {
+    throw new ApiError(
+      'client',
+      typeof data.message === 'string' && data.message
+        ? data.message
+        : 'Failed to submit enquiry.',
+    );
+  }
+
   return data;
 }
 
@@ -120,11 +267,7 @@ export async function createProjectEnquiry(payload: ProjectEnquiryPayload): Prom
   if (!payload.customerName.trim() || !payload.email.trim() || !payload.mobileNumber.trim() || !payload.message.trim()) {
     throw new ApiError('client', 'Name, email, phone number, and message are required for a project enquiry.');
   }
-  let mobileNumber = payload.mobileNumber.trim().replace(/\s+/g, '');
-  if (!mobileNumber.startsWith('+')) {
-    if (mobileNumber.length === 10) mobileNumber = `+91${mobileNumber}`;
-    else if (mobileNumber.startsWith('91')) mobileNumber = `+${mobileNumber}`;
-  }
+  const mobileNumber = formatMobileNumber(payload.mobileNumber);
   return apiPost<unknown>('/project-enquiries', {
     projectId: payload.projectId,
     customerName: payload.customerName.trim(),
@@ -156,6 +299,8 @@ export function buildSiteVisitEnquiry(i: {
     name: i.name.trim(),
     phone: i.phone.trim(),
     email: 'sitevisit@santhoshinfinityinfra.com',
+    location: i.location.trim(),
+    enquiryType: 'GENERAL',
     message,
     propertyType: i.propertyType || 'Apartment',
   };
@@ -173,16 +318,13 @@ export function buildHomeEnquiry(i: {
     phone: i.phone.trim(),
     email: i.email.trim(),
     location: i.location.trim(),
+    enquiryType: 'GENERAL',
     message: 'Home page enquiry',
   };
 }
 
 /**
  * Rent & Lease booking enquiry builder.
- * Packs booking details (property ID, move-in date, tenant count, notes)
- * into the standard verified EnquiryPayload fields:
- * - name, phone, email, message, propertyId, enquiryType, location
- * Strictly preserves backend schema compatibility without sending unsupported fields.
  */
 export function buildBookingRequestEnquiry(i: {
   name: string;
@@ -211,8 +353,10 @@ export function buildBookingRequestEnquiry(i: {
 
   const resolvedPropertyType = resolveValidPropertyType(
     i.propertyType && i.propertyType !== 'RENT' && i.propertyType !== 'LEASE' ? i.propertyType : undefined,
-    i.propertyTitle
+    i.propertyTitle,
   );
+
+  const occupants = i.tenantCount ? parseInt(i.tenantCount.replace(/\D/g, ''), 10) : undefined;
 
   return {
     name: i.name.trim(),
@@ -226,6 +370,7 @@ export function buildBookingRequestEnquiry(i: {
     preferredCity: i.preferredCity || i.location || undefined,
     monthlyBudget: i.monthlyBudget,
     preferredMoveInDate: i.moveInDate ? i.moveInDate.trim() : undefined,
+    numberOfOccupants: occupants && occupants > 0 ? occupants : undefined,
     message: lines.join('\n'),
   };
 }

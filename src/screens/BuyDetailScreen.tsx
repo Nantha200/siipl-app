@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   Modal,
   Pressable,
   ScrollView,
   type ScrollViewInstance,
+  Share,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -25,6 +27,7 @@ import { isVideoMedia, resolveMediaUrl } from '../utils/media';
 import type { Property, PropertyMediaItem } from '../types/api';
 import type { RootStackParamList } from '../types/navigation';
 import { formatCurrency, formatSqft } from '../utils/format';
+import { buildPropertyShareMessage } from '../utils/propertyShare';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'BuyDetail'>;
@@ -43,6 +46,45 @@ export function BuyDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [activeMedia, setActiveMedia] = useState<PropertyMediaItem | null>(null);
+
+  const handleShare = async () => {
+    if (!property) return;
+    const rawProp = property as unknown as Record<string, unknown>;
+    const title =
+      property.title ||
+      (typeof rawProp.propertyName === 'string' && rawProp.propertyName) ||
+      'Property';
+    const city =
+      property.city ||
+      (typeof rawProp.locality === 'string' && rawProp.locality) ||
+      property.location ||
+      '';
+    const price = property.price || '';
+    const shareUrl = `https://infonest.co.in/property-details/${property.id}`;
+    const description =
+      property.description ||
+      (typeof rawProp.highlights === 'string' && rawProp.highlights) ||
+      [property.propertyType, property.sqft ? `${property.sqft} sq.ft` : '']
+        .filter(Boolean)
+        .join(' • ');
+    const sharePayload = buildPropertyShareMessage({
+      listingType: 'BUY / SALE',
+      title,
+      city,
+      price,
+      description,
+      shareUrl,
+    });
+
+    try {
+      await Share.share(sharePayload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to open the share sheet.';
+      if (!msg.toLowerCase().includes('dismiss') && !msg.toLowerCase().includes('cancel')) {
+        Alert.alert('Share unavailable', msg);
+      }
+    }
+  };
   const propertyViewSessionRef = useRef<number | string | null>(null);
 
   const loadData = async () => {
@@ -196,6 +238,14 @@ export function BuyDetailScreen() {
               {(property.propertyType || 'VERIFIED').toUpperCase()}
             </AppText>
           </View>
+          <Pressable
+            onPress={handleShare}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.shareCircleBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Share property">
+            <Icon name="share2" size={18} color={colors.ink} />
+          </Pressable>
           {media.length > 0 ? (
             <View style={styles.heroMediaCounter}>
               <AppText variant="caption" color={colors.white} style={styles.badgeText}>
@@ -265,12 +315,6 @@ export function BuyDetailScreen() {
               label="Schedule Site Visit"
               style={styles.flexBtn}
               onPress={() => nav.navigate('SiteVisit')}
-            />
-            <Button
-              label="Contact Seller"
-              variant="outline"
-              style={styles.flexBtn}
-              onPress={() => nav.navigate('PropertyEnquiry', { id: property.id })}
             />
           </View>
 
@@ -397,6 +441,19 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
+  },
+  shareCircleBtn: {
+    position: 'absolute',
+    top: spacing.md,
+    right: spacing.md,
+    zIndex: 20,
+    elevation: 6,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   heroBadge: {
     position: 'absolute',

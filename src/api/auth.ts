@@ -89,39 +89,52 @@ function persistSessionToDisk(session: AuthSession | null): void {
  * Reads the persisted session from disk and restores it into memory.
  * Returns true if a session was found and restored.
  */
+let restoreInFlight: Promise<boolean> | null = null;
+
 export async function restorePersistedSession(): Promise<boolean> {
-  await loadKnownOwnersFromDisk().catch(() => {});
-  const ctx = getBlobFs();
-  if (!ctx) return false;
-  try {
-    const exists = await ctx.fs.exists(ctx.path);
-    if (!exists) return false;
-    const raw = await ctx.fs.readFile(ctx.path, 'utf8');
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      typeof (parsed as any).token === 'string' &&
-      (parsed as any).token.length > 0
-    ) {
-      // Restore into memory without triggering a re-persist (would be a no-op but avoids churn)
-      currentSession = parsed as AuthSession;
-      if (currentSession.user?.role === 'OWNER') {
-        registerKnownOwner(currentSession.user.email);
-        registerKnownOwner(currentSession.user.phone);
-      }
-      sessionListeners.forEach(fn => fn(currentSession));
-      return true;
-    }
-  } catch {
-    // Corrupted file — treat as logged-out
+  if (restoreInFlight) return restoreInFlight;
+  restoreInFlight = (async () => {
+    await loadKnownOwnersFromDisk().catch(() => {});
+    let ctx: ReturnType<typeof getBlobFs> = null;
     try {
-      const ctx2 = getBlobFs();
-      if (ctx2) await ctx2.fs.unlink(ctx2.path);
-    } catch { /* ignore */ }
-  }
-  return false;
+      ctx = getBlobFs();
+    } catch {
+      return false;
+    }
+    if (!ctx) return false;
+    try {
+      const exists = await ctx.fs.exists(ctx.path);
+      if (!exists) return false;
+      const raw = await ctx.fs.readFile(ctx.path, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        typeof (parsed as any).token === 'string' &&
+        (parsed as any).token.length > 0
+      ) {
+        // Restore into memory without triggering a re-persist (would be a no-op but avoids churn)
+        currentSession = parsed as AuthSession;
+        if (currentSession.user?.role === 'OWNER') {
+          registerKnownOwner(currentSession.user.email);
+          registerKnownOwner(currentSession.user.phone);
+        }
+        sessionListeners.forEach(fn => fn(currentSession));
+        return true;
+      }
+    } catch {
+      // Corrupted file — treat as logged-out
+      try {
+        const ctx2 = getBlobFs();
+        if (ctx2) await ctx2.fs.unlink(ctx2.path);
+      } catch { /* ignore */ }
+    }
+    return false;
+  })().finally(() => {
+    restoreInFlight = null;
+  });
+  return restoreInFlight;
 }
 
 /**

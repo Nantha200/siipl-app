@@ -4,7 +4,12 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import { sessionStore } from '../api/auth';
-import { createEnquiry, createProjectEnquiry } from '../api/enquiries';
+import {
+  createEnquiry,
+  createProjectEnquiry,
+  resolveValidPropertyType,
+  USER_ENQUIRY_PROPERTY_TYPES,
+} from '../api/enquiries';
 import { AppText, Button, Card, Icon, Screen, TextField } from '../components';
 import { useSubmit } from '../hooks/useSubmit';
 import { colors, radius, shadow, spacing } from '../theme';
@@ -25,13 +30,7 @@ const TOPIC_PRESETS = [
   'General Enquiry',
 ];
 
-const PROPERTY_TYPE_OPTIONS = [
-  'Apartment',
-  'Independent House',
-  'Villa',
-  'Commercial',
-  'Plot',
-];
+const PROPERTY_TYPE_OPTIONS = USER_ENQUIRY_PROPERTY_TYPES;
 
 export function EnquiryScreen() {
   const nav = useNavigation<Nav>();
@@ -40,16 +39,10 @@ export function EnquiryScreen() {
 
   const getInitialForm = useCallback(
     (params?: RootStackParamList['Enquiry']) => {
-      let matchedPropType = 'Apartment';
       const rawCategory = params?.propertyType || params?.propertyTitle || '';
-      if (rawCategory) {
-        const lower = rawCategory.toLowerCase();
-        if (lower.includes('villa')) matchedPropType = 'Villa';
-        else if (lower.includes('house') || lower.includes('independent')) matchedPropType = 'Independent House';
-        else if (lower.includes('commercial')) matchedPropType = 'Commercial';
-        else if (lower.includes('plot') || lower.includes('land')) matchedPropType = 'Plot';
-        else matchedPropType = 'Apartment';
-      }
+      const matchedPropType = rawCategory
+        ? resolveValidPropertyType(rawCategory)
+        : 'Apartment';
 
       const user = sessionStore.getUser();
       const budgetStr = params?.price ? String(params.price) : '';
@@ -76,6 +69,7 @@ export function EnquiryScreen() {
 
   const [form, setForm] = useState(() => getInitialForm(route.params));
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [submittedRefId, setSubmittedRefId] = useState<string | null>(null);
 
   // Sync form when navigated to with new property route params
   useEffect(() => {
@@ -98,7 +92,13 @@ export function EnquiryScreen() {
           location: payload.location,
         });
       }
-      return createEnquiry(payload);
+      const res = await createEnquiry(payload);
+      if (res && typeof res.enquiryReference === 'string' && res.enquiryReference.trim()) {
+        setSubmittedRefId(res.enquiryReference.trim());
+      } else {
+        setSubmittedRefId(null);
+      }
+      return res;
     },
   );
 
@@ -144,6 +144,11 @@ export function EnquiryScreen() {
     const budgetDigits = form.monthlyBudget.replace(/\D/g, '');
     const budgetNum = budgetDigits ? Number(budgetDigits) : undefined;
 
+    const isRentOrLeaseRequirement =
+      Boolean(route.params?.listingType) ||
+      Boolean(route.params?.propertyId) ||
+      form.topic === 'Rental & Leasing Questions';
+
     const payload: EnquiryPayload = {
       name: form.name.trim(),
       phone: form.phone.trim(),
@@ -152,10 +157,14 @@ export function EnquiryScreen() {
       preferredCity: form.city.trim(),
       propertyType: form.propertyType.trim() || 'Apartment',
       monthlyBudget: budgetNum,
-      preferredMoveInDate: form.moveInDate.trim(),
+      preferredMoveInDate: form.moveInDate.trim() || undefined,
       propertyId: route.params?.propertyId,
-      enquiryType: route.params?.listingType || 'GENERAL',
-      lookingFor: route.params?.listingType || 'RENT',
+      enquiryType: isRentOrLeaseRequirement
+        ? route.params?.listingType || 'RENT'
+        : 'GENERAL',
+      lookingFor: isRentOrLeaseRequirement
+        ? route.params?.listingType || 'RENT'
+        : undefined,
       message: [
         `[Topic: ${form.topic}]`,
         `City / Location: ${form.city.trim()}`,
@@ -189,6 +198,11 @@ export function EnquiryScreen() {
             Thank you for reaching out to InfoNest. Our real estate and engineering team has received your inquiry and will contact you within 24 business hours.
           </AppText>
           <View style={styles.summaryPill}>
+            {submittedRefId ? (
+              <AppText variant="label" color={colors.primary} style={{ marginBottom: 4, fontWeight: '800' }}>
+                Reference: {submittedRefId}
+              </AppText>
+            ) : null}
             <AppText variant="caption" color={colors.muted}>
               Contact: {form.phone} • {form.email}
             </AppText>
@@ -203,6 +217,7 @@ export function EnquiryScreen() {
             variant="secondary"
             onPress={() => {
               hasSubmittedRef.current = false;
+              setSubmittedRefId(null);
               reset();
               setForm(getInitialForm());
               setErrors({});
@@ -214,6 +229,7 @@ export function EnquiryScreen() {
             style={{ marginTop: spacing.sm }}
             onPress={() => {
               hasSubmittedRef.current = false;
+              setSubmittedRefId(null);
               reset();
               setForm(getInitialForm());
               setErrors({});
