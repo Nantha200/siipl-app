@@ -8,6 +8,7 @@ import {
   View,
   type ViewInstance,
 } from 'react-native';
+import { TabActions } from '@react-navigation/native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, IconName } from './Icon';
@@ -279,7 +280,7 @@ export function CustomTabBar({ state, descriptors, navigation }: BottomTabBarPro
               canPreventDefault: true,
             });
             if (!isFocused && !event.defaultPrevented) {
-              navigation.navigate(route.name);
+              navigation.dispatch(TabActions.jumpTo(route.name));
             }
           };
 
@@ -326,7 +327,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.08,
     shadowRadius: 12,
-    elevation: 12,
+    elevation: 20,
+    zIndex: 100,
   },
   barInner: {
     flexDirection: 'row',

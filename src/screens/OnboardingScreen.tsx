@@ -15,6 +15,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText, Icon } from '../components';
 import { colors, radius, spacing } from '../theme';
+import { markOnboardingCompleted } from '../utils/onboardingStorage';
 import type { RootStackParamList } from '../types/navigation';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -80,7 +81,11 @@ export function OnboardingScreen() {
   };
 
   const handleGetStarted = () => {
-    nav.navigate('AuthPortal');
+    void markOnboardingCompleted();
+    nav.reset({
+      index: 0,
+      routes: [{ name: 'AuthPortal' }],
+    });
   };
 
   return (

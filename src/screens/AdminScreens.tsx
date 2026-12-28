@@ -3,6 +3,7 @@ import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -78,6 +79,7 @@ import {
 import {
   updatePmsKeyHandoverItemStatus,
 } from '../api/tenantWorkflow';
+import { getUnifiedPropertyReviewHistory } from '../api/unifiedProperties';
 import { acknowledgeTenantAgreement } from '../api/tenantAgreements';
 import { apiGet } from '../api/client';
 import { createPropertyVisit } from '../api/propertyVisits';
@@ -579,7 +581,7 @@ function getAdminFormFields(
     return [
       { key: 'fullName', label: 'Full name' },
       { key: 'email', label: 'Email' },
-      { key: 'role', label: 'Role (STAFF or PMS_ADMIN)' },
+      { key: 'role', label: 'Role' },
       ...(mode === 'create' ? [{ key: 'password', label: 'Initial password' }] : []),
     ];
   }
@@ -948,6 +950,90 @@ function getRecordSubtitle(record: AdminRecord): string | undefined {
     getDisplayValue(record, ['location', 'city', 'preferredCity', 'email', 'phone', 'mobileNumber']),
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : undefined;
+}
+
+const INTEREST_FOLLOWUP_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'OPEN', label: 'Open' },
+  { value: 'REFOLLOWUP', label: 'Re-follow-up' },
+  { value: 'CLOSED', label: 'Closed' },
+  { value: 'CONVERTED', label: 'Converted' },
+  { value: 'NOT_INTERESTED', label: 'Not Interested' },
+];
+
+function getInterestDetails(record: AdminRecord, staffList: AdminRecord[] = []) {
+  const nestedCustomer =
+    (record.customer && typeof record.customer === 'object' ? (record.customer as AdminRecord) : null) ??
+    (record.user && typeof record.user === 'object' ? (record.user as AdminRecord) : null) ??
+    (record.interestedUser && typeof record.interestedUser === 'object' ? (record.interestedUser as AdminRecord) : null) ??
+    (record.lead && typeof record.lead === 'object' ? (record.lead as AdminRecord) : null);
+  const nestedProperty =
+    record.property && typeof record.property === 'object' ? (record.property as AdminRecord) : null;
+  const nestedStaff =
+    (record.assignedStaff && typeof record.assignedStaff === 'object' ? (record.assignedStaff as AdminRecord) : null) ??
+    (record.assignedTo && typeof record.assignedTo === 'object' ? (record.assignedTo as AdminRecord) : null);
+
+  const customerName =
+    getDisplayValue(record, ['customerName', 'userName', 'fullName', 'applicantName', 'leadName', 'name']) ??
+    (nestedCustomer ? getDisplayValue(nestedCustomer, ['fullName', 'name', 'customerName', 'userName']) : undefined) ??
+    'Customer';
+
+  const customerPhone =
+    getDisplayValue(record, ['customerPhone', 'userPhone', 'phone', 'phoneNumber', 'mobileNumber', 'mobile', 'contactNumber']) ??
+    (nestedCustomer ? getDisplayValue(nestedCustomer, ['phone', 'phoneNumber', 'mobileNumber', 'mobile']) : undefined);
+
+  const customerEmail =
+    getDisplayValue(record, ['customerEmail', 'userEmail', 'email', 'emailAddress']) ??
+    (nestedCustomer ? getDisplayValue(nestedCustomer, ['email', 'emailAddress']) : undefined);
+
+  const propertyId =
+    getDisplayValue(record, ['propertyId']) ??
+    (nestedProperty ? getDisplayValue(nestedProperty, ['id']) : undefined);
+
+  const propertyTitle =
+    getDisplayValue(record, ['propertyTitle', 'propertyName', 'title']) ??
+    (nestedProperty ? getDisplayValue(nestedProperty, ['title', 'name', 'propertyTitle']) : undefined) ??
+    (propertyId ? `Property #${propertyId}` : 'Property not provided');
+
+  const status = (
+    getDisplayValue(record, ['status', 'interestStatus', 'followupStatus']) ?? 'OPEN'
+  ).toUpperCase();
+
+  const rawStaffId =
+    record.assignedStaffId ??
+    record.staffId ??
+    (nestedStaff ? nestedStaff.id : undefined);
+  const assignedStaffId =
+    rawStaffId !== undefined && rawStaffId !== null && String(rawStaffId).trim() !== ''
+      ? String(rawStaffId)
+      : '';
+
+  const matchedStaff = assignedStaffId
+    ? staffList.find(s => String(s.id ?? s.staffId ?? '') === assignedStaffId)
+    : undefined;
+
+  const assignedStaffName =
+    getDisplayValue(record, ['assignedStaffName', 'assignedToName', 'staffName']) ??
+    (nestedStaff ? getDisplayValue(nestedStaff, ['fullName', 'name', 'email']) : undefined) ??
+    (matchedStaff ? getDisplayValue(matchedStaff, ['fullName', 'name', 'email']) : undefined) ??
+    (assignedStaffId ? `Staff #${assignedStaffId}` : undefined);
+
+  const lastNote = getDisplayValue(record, ['lastNote', 'followupNote', 'note', 'notes']);
+  const nextFollowupAt = getDisplayValue(record, ['nextFollowupAt', 'followupAt']);
+  const createdAt = getDisplayValue(record, ['createdAt', 'updatedAt']);
+
+  return {
+    customerName,
+    customerPhone,
+    customerEmail,
+    propertyId,
+    propertyTitle,
+    status,
+    assignedStaffId,
+    assignedStaffName,
+    lastNote,
+    nextFollowupAt,
+    createdAt,
+  };
 }
 
 function formatAuditTimestamp(rawDate?: unknown): string {
@@ -1409,11 +1495,11 @@ function getPaymentPropertyType(
   }
   const hasLeaseStructure = Boolean(
     record.leasePlan ||
-      record.leaseConfig ||
-      record.leaseDetails ||
-      trackerPayments?.leasePlan ||
-      Number(record.leaseAmount ?? 0) > 0 ||
-      getPaymentEntries(record).some(e => String(e.entryType ?? '').trim().toUpperCase() === 'LEASE'),
+    record.leaseConfig ||
+    record.leaseDetails ||
+    trackerPayments?.leasePlan ||
+    Number(record.leaseAmount ?? 0) > 0 ||
+    getPaymentEntries(record).some(e => String(e.entryType ?? '').trim().toUpperCase() === 'LEASE'),
   );
   return hasLeaseStructure ? 'LEASE' : 'RENT';
 }
@@ -1537,11 +1623,11 @@ function getAdminPaymentFlags(
   const propType = propertyLookupById
     ? resolveOnboardingPropType(record, propertyLookupById)
     : String(
-        record?.propertyType ??
-        record?.tenancyType ??
-        (record?.application as AdminRecord | undefined)?.propertyType ??
-        'RENT',
-      ).trim().toUpperCase() === 'LEASE'
+      record?.propertyType ??
+      record?.tenancyType ??
+      (record?.application as AdminRecord | undefined)?.propertyType ??
+      'RENT',
+    ).trim().toUpperCase() === 'LEASE'
       ? 'LEASE'
       : 'RENT';
   const isLease = propType === 'LEASE';
@@ -1623,8 +1709,8 @@ function getAdminPaymentFlags(
 
   const badgeLabel = isPaymentCompleted
     ? (String(pMerged.status ?? '').trim().toUpperCase() === 'COMPLETED' || stage === 'ONBOARDED' || stage === 'COMPLETED' || stage === 'COMPLETE'
-        ? 'COMPLETED'
-        : 'PAID')
+      ? 'COMPLETED'
+      : 'PAID')
     : hasCashPending
       ? 'CASH PENDING'
       : 'AWAITING';
@@ -2192,10 +2278,22 @@ function getUniqueRecordValues(records: AdminRecord[], keys: string[]): string[]
 }
 
 function getEnquiryStatus(record: AdminRecord): PmsEnquiryStatus {
-  const status = String(record.status ?? record.enquiryStatus ?? 'NEW').trim().toUpperCase();
-  return ['NEW', 'IN_PROGRESS', 'RESPONDED', 'CLOSED'].includes(status)
-    ? status as PmsEnquiryStatus
-    : 'NEW';
+  const status = String(
+    record.status ?? record.enquiryStatus ?? record.inquiryStatus ?? 'NEW',
+  )
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (['IN_PROGRESS', 'INPROGRESS', 'FOLLOW_UP', 'FOLLOWUP', 'CONTACTED'].includes(status)) {
+    return 'IN_PROGRESS';
+  }
+  if (['RESPONDED', 'REPLIED'].includes(status)) {
+    return 'RESPONDED';
+  }
+  if (['CLOSED', 'RESOLVED', 'COMPLETED'].includes(status)) {
+    return 'CLOSED';
+  }
+  return 'NEW';
 }
 
 function getEnquiryPropertyType(record: AdminRecord): 'RENT' | 'LEASE' | undefined {
@@ -2468,6 +2566,9 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
   const isReadOnly = module !== undefined && isScreenReadOnly(currentRole, module.name);
   const canManageAgreements = canPerformAdminAction(currentRole, 'AdminAgreements', 'manage');
   const canManagePortfolioPublication = canAccessModule && !isReadOnly;
+  const highlightCaseId =
+    (route.params as { highlightCaseId?: string } | undefined)?.highlightCaseId?.trim() || '';
+  const highlightCaseHandled = useRef<string | null>(null);
 
   useEffect(() => {
     if (module && !canAccessModule) {
@@ -2479,6 +2580,28 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
     }
   }, [canAccessModule, currentRole, module, navigation]);
   const [search, setSearch] = useState('');
+  useEffect(() => {
+    const highlightModules: AdminModuleName[] = [
+      'AdminApplications',
+      'AdminKyc',
+      'AdminAgreements',
+      'AdminPayments',
+      'AdminMoveIn',
+      'AdminTenants',
+    ];
+    if (module && highlightModules.includes(module.name) && highlightCaseId && highlightCaseHandled.current !== `${module.name}:${highlightCaseId}`) {
+      highlightCaseHandled.current = `${module.name}:${highlightCaseId}`;
+      if (module.name === 'AdminAgreements') setAgreementCaseFilter('ALL');
+      if (module.name === 'AdminKyc') setKycStatusFilter('ALL');
+      if (module.name === 'AdminApplications') setApplicationStatusFilter('ALL');
+      if (module.name === 'AdminPayments') setPaymentStatusFilter('ALL');
+      if (module.name === 'AdminTenants') {
+        setOnboardingStageFilter('ALL');
+        setOnboardingStatusFilter('ALL');
+      }
+      setSearch(highlightCaseId);
+    }
+  }, [module, highlightCaseId]);
   const [staffRoleFilter, setStaffRoleFilter] = useState('ALL');
   const [staffStatusFilter, setStaffStatusFilter] = useState<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL');
   const [staffFiltersOpen, setStaffFiltersOpen] = useState(false);
@@ -2493,7 +2616,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
   const [agreementCaseFilter, setAgreementCaseFilter] = useState<
     'ALL' | 'AGREEMENT' | 'KYC' | 'ONBOARDED'
   >('ALL');
-  const [paymentStatusFilter] = useState<'ALL' | 'PAID_READY' | 'PENDING'>('ALL');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'ALL' | 'PAID_READY' | 'PENDING'>('ALL');
   const [onboardingStageFilter, setOnboardingStageFilter] = useState<OnboardingStageFilter>('ALL');
   const [onboardingStatusFilter, setOnboardingStatusFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>('ALL');
   const [enquiryStatusOverrides, setEnquiryStatusOverrides] = useState<Record<string, AdminRecord>>({});
@@ -2597,6 +2720,8 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
   const [agreementEditorOpen, setAgreementEditorOpen] = useState(false);
   const [agreementCasePickerOpen, setAgreementCasePickerOpen] = useState(false);
   const [agreementManagerOpen, setAgreementManagerOpen] = useState(false);
+  const [staffPasswordVisible, setStaffPasswordVisible] = useState(false);
+  const [staffRoleDropdownOpen, setStaffRoleDropdownOpen] = useState(false);
   const [agreementManagerView, setAgreementManagerView] = useState<'list' | 'editor'>('list');
   const [agreementManagerRecord, setAgreementManagerRecord] = useState<AdminRecord | null>(null);
   const [agreementManagerLoading, setAgreementManagerLoading] = useState(false);
@@ -2677,6 +2802,202 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
   ], {
     cacheKey: `admin_module_${module?.name ?? route.name}`,
   });
+
+  const [interestStaffList, setInterestStaffList] = useState<AdminRecord[]>([]);
+  const [interestStaffLoading, setInterestStaffLoading] = useState(false);
+  const [interestStatusFilter, setInterestStatusFilter] = useState<
+    'ALL' | 'OPEN' | 'REFOLLOWUP' | 'CONVERTED' | 'CLOSED_DROPPED' | 'TODAY'
+  >('ALL');
+  const [interestTypeFilter, setInterestTypeFilter] = useState<'ALL' | 'RENT' | 'LEASE'>('ALL');
+  const [interestDetailStaffId, setInterestDetailStaffId] = useState('');
+  const [interestDetailStatus, setInterestDetailStatus] = useState('OPEN');
+  const [interestDetailNote, setInterestDetailNote] = useState('');
+  const [interestDetailNextFollowup, setInterestDetailNextFollowup] = useState('');
+  const [interestStaffDropdownOpen, setInterestStaffDropdownOpen] = useState(false);
+  const [interestStatusDropdownOpen, setInterestStatusDropdownOpen] = useState(false);
+  const [interestActionSaving, setInterestActionSaving] = useState(false);
+  const [interestActionMessage, setInterestActionMessage] = useState<string | null>(null);
+  const [assignStaffMenuOpen, setAssignStaffMenuOpen] = useState(false);
+  const [interestInviteOpen, setInterestInviteOpen] = useState(false);
+  const [interestInviteName, setInterestInviteName] = useState('');
+  const [interestInviteMobile, setInterestInviteMobile] = useState('');
+  const [interestInviteEmail, setInterestInviteEmail] = useState('');
+  const [interestInvitePropType, setInterestInvitePropType] = useState<'RENT' | 'LEASE'>('LEASE');
+  const [interestInvitePropId, setInterestInvitePropId] = useState('');
+  const [interestInviteVisitId, setInterestInviteVisitId] = useState('');
+  const [interestInviteTypeMenuOpen, setInterestInviteTypeMenuOpen] = useState(false);
+  const [interestInviteSaving, setInterestInviteSaving] = useState(false);
+  const [interestInviteError, setInterestInviteError] = useState<string | null>(null);
+
+  const openInterestInviteModal = (record: AdminRecord) => {
+    const info = getInterestDetails(record, interestStaffList);
+    const rawType = String(
+      record.listingType ??
+      record.purpose ??
+      (record.property && typeof record.property === 'object'
+        ? (record.property as AdminRecord).listingType ?? (record.property as AdminRecord).purpose
+        : ''),
+    ).trim().toUpperCase();
+    setInterestInviteName(info.customerName === 'Customer' ? '' : info.customerName);
+    setInterestInviteMobile(info.customerPhone ?? '');
+    setInterestInviteEmail(info.customerEmail ?? '');
+    setInterestInvitePropType(rawType === 'RENT' ? 'RENT' : 'LEASE');
+    setInterestInvitePropId(info.propertyId ?? '');
+    setInterestInviteVisitId('');
+    setInterestInviteTypeMenuOpen(false);
+    setInterestInviteError(null);
+    setInterestInviteOpen(true);
+  };
+
+  const handleSendInterestInvitation = async () => {
+    if (!interestInviteName.trim() || !interestInviteMobile.trim() || !interestInviteEmail.trim() || !interestInvitePropId.trim()) {
+      setInterestInviteError('Recipient full name, mobile number, email address, and property ID are required.');
+      return;
+    }
+    setInterestInviteSaving(true);
+    setInterestInviteError(null);
+    try {
+      await createPmsTenantInvitation({
+        recipientName: interestInviteName.trim(),
+        recipientEmail: interestInviteEmail.trim(),
+        recipientMobile: interestInviteMobile.trim(),
+        propertyType: interestInvitePropType,
+        propertyId: interestInvitePropId.trim(),
+        ...(interestInviteVisitId.trim() ? { propertyVisitBookingId: interestInviteVisitId.trim() } : {}),
+        invitationSource: 'ADMIN_EXISTING_USER',
+      });
+      setInterestInviteOpen(false);
+      Alert.alert('Invitation Sent', `Tenant application invitation sent to ${interestInviteName.trim()}.`);
+    } catch (err) {
+      setInterestInviteError(err instanceof Error ? err.message : 'Unable to send tenant invitation.');
+    } finally {
+      setInterestInviteSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    if (module?.name !== 'AdminInterests' || !canAccessModule || !isAdmin) return;
+    let active = true;
+    setInterestStaffLoading(true);
+    getPmsAdminRecords('staff')
+      .then(list => {
+        if (!active) return;
+        const staffRecords = toAdminRecords(list).filter(item => {
+          const enabled = item.enabled !== false && item.active !== false;
+          return enabled;
+        });
+        setInterestStaffList(staffRecords);
+      })
+      .catch(() => {
+        if (active) setInterestStaffList([]);
+      })
+      .finally(() => {
+        if (active) setInterestStaffLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [module?.name, canAccessModule, isAdmin]);
+
+  const openInterestDetail = (record: AdminRecord) => {
+    const info = getInterestDetails(record, interestStaffList);
+    setDetailRecord(record);
+    setDetailError(null);
+    setInterestDetailStaffId(info.assignedStaffId);
+    setInterestDetailStatus(info.status || 'OPEN');
+    setInterestDetailNote('');
+    setInterestDetailNextFollowup(info.nextFollowupAt ?? '');
+    setInterestStaffDropdownOpen(false);
+    setInterestStatusDropdownOpen(false);
+    setInterestActionMessage(null);
+    void loadInterestHistory(record, true);
+  };
+
+  const handleInterestAssignStaff = async (record: AdminRecord) => {
+    const recordId = getRecordId(record);
+    if (recordId === undefined) return;
+    if (!interestDetailStaffId) {
+      setInterestActionMessage('Please select a staff member to assign.');
+      return;
+    }
+    setInterestActionSaving(true);
+    setInterestActionMessage(null);
+    try {
+      await runPmsAdminAction('interests', recordId, 'assignStaff', {
+        staffId: Number(interestDetailStaffId),
+      });
+      const matched = interestStaffList.find(
+        s => String(s.id ?? s.staffId ?? '') === String(interestDetailStaffId),
+      );
+      const assignedName = matched
+        ? getDisplayValue(matched, ['fullName', 'name', 'email'])
+        : `Staff #${interestDetailStaffId}`;
+      setDetailRecord(current =>
+        current
+          ? {
+            ...current,
+            assignedStaffId: Number(interestDetailStaffId),
+            assignedStaffName: assignedName,
+          }
+          : current,
+      );
+      setInterestActionMessage(`Assigned to ${assignedName}.`);
+      reload();
+    } catch (err) {
+      setInterestActionMessage(
+        err instanceof Error ? err.message : 'Unable to assign staff.',
+      );
+    } finally {
+      setInterestActionSaving(false);
+    }
+  };
+
+  const handleInterestSaveFollowup = async (record: AdminRecord) => {
+    const recordId = getRecordId(record);
+    if (recordId === undefined) return;
+    const note = interestDetailNote.trim();
+    if (!note) {
+      setInterestActionMessage('Please enter a follow-up note.');
+      return;
+    }
+    if (interestDetailStatus === 'REFOLLOWUP' && !interestDetailNextFollowup.trim()) {
+      setInterestActionMessage('Please enter a future next follow-up date/time (e.g. 2026-12-25T11:00).');
+      return;
+    }
+    setInterestActionSaving(true);
+    setInterestActionMessage(null);
+    try {
+      await runPmsAdminAction('interests', recordId, 'addFollowup', {
+        status: interestDetailStatus,
+        note,
+        ...(interestDetailNextFollowup.trim()
+          ? { nextFollowupAt: interestDetailNextFollowup.trim() }
+          : {}),
+      });
+      setDetailRecord(current =>
+        current
+          ? {
+            ...current,
+            status: interestDetailStatus,
+            lastNote: note,
+            ...(interestDetailNextFollowup.trim()
+              ? { nextFollowupAt: interestDetailNextFollowup.trim() }
+              : {}),
+          }
+          : current,
+      );
+      setInterestDetailNote('');
+      setInterestActionMessage('Follow-up status & note saved.');
+      void loadInterestHistory(record, true);
+      reload();
+    } catch (err) {
+      setInterestActionMessage(
+        err instanceof Error ? err.message : 'Unable to save follow-up.',
+      );
+    } finally {
+      setInterestActionSaving(false);
+    }
+  };
   const requestedKycApplicationId = module?.name === 'AdminKyc'
     ? (route.params as RootStackParamList['AdminKyc'])?.applicationId
     : undefined;
@@ -3049,6 +3370,31 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         return statusMatches && startMatches && endMatches;
       });
     }
+    if (module?.name === 'AdminInterests') {
+      records = records.filter(record => {
+        const info = getInterestDetails(record, interestStaffList);
+        if (interestStatusFilter === 'OPEN' && info.status !== 'OPEN') return false;
+        if (interestStatusFilter === 'REFOLLOWUP' && info.status !== 'REFOLLOWUP') return false;
+        if (interestStatusFilter === 'CONVERTED' && info.status !== 'CONVERTED') return false;
+        if (interestStatusFilter === 'CLOSED_DROPPED' && !['CLOSED', 'NOT_INTERESTED'].includes(info.status)) return false;
+        if (interestStatusFilter === 'TODAY') {
+          const todayKey = new Date().toISOString().slice(0, 10);
+          if (!info.nextFollowupAt || !String(info.nextFollowupAt).slice(0, 10).includes(todayKey)) return false;
+        }
+        if (interestTypeFilter !== 'ALL') {
+          const rawType = String(
+            record.listingType ??
+            record.propertyType ??
+            record.purpose ??
+            (record.property && typeof record.property === 'object'
+              ? (record.property as AdminRecord).listingType ?? (record.property as AdminRecord).purpose
+              : ''),
+          ).trim().toUpperCase();
+          if (rawType !== interestTypeFilter) return false;
+        }
+        return true;
+      });
+    }
     if (module?.name === 'AdminRent') {
       records = records.filter(record => {
         if (rentalStatusFilter === 'ALL') return true;
@@ -3327,6 +3673,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         return [field.key, Array.isArray(value) ? value.join(', ') : value == null ? '' : String(value)];
       }),
     ));
+    setAssignStaffMenuOpen(action === 'assignStaff');
     setOperationError(null);
     setEditorOpen(true);
   };
@@ -4968,9 +5315,12 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
             : null,
         );
       } else if (workflowModuleName === 'AdminKyc') {
-        const [documents, summary] = await Promise.all([
+        const [documents, summary, requests] = await Promise.all([
           getPmsAdminKycDocuments(recordId),
           getPmsAdminTenantKycStatus(recordId),
+          getPmsAdminKycRequests(
+            getDisplayValue(record, ['applicationId', 'tenantApplicationId']) ?? recordId,
+          ).catch(() => []),
         ]);
         records = documents;
         setWorkflowSummary(
@@ -4978,6 +5328,9 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
             ? summary as AdminRecord
             : null,
         );
+        setKycRequestsCaseId(key);
+        setKycRequestsForCase(toAdminRecords(requests));
+        setKycRequestsError(null);
       } else {
         if (workflowModuleName === 'AdminApplications') {
           setWorkflowSummary(null);
@@ -5186,16 +5539,16 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
     try {
       const savedName = isCompliance
         ? await downloadComplianceAgreementUserDocument(
-            itemId,
-            getDisplayValue(item, ['uploadedFileName', 'userDocumentName', 'fileName']),
-            getDisplayValue(item, ['uploadedContentType', 'contentType', 'mimeType']),
-          )
+          itemId,
+          getDisplayValue(item, ['uploadedFileName', 'userDocumentName', 'fileName']),
+          getDisplayValue(item, ['uploadedContentType', 'contentType', 'mimeType']),
+        )
         : await downloadPmsTenantAgreementUserDocument(
-            onboardingId,
-            itemId,
-            getDisplayValue(item, ['uploadedFileName', 'userDocumentName', 'fileName']),
-            getDisplayValue(item, ['uploadedContentType', 'contentType', 'mimeType']),
-          );
+          onboardingId,
+          itemId,
+          getDisplayValue(item, ['uploadedFileName', 'userDocumentName', 'fileName']),
+          getDisplayValue(item, ['uploadedContentType', 'contentType', 'mimeType']),
+        );
       Alert.alert('Document saved', `${savedName} was saved to your device.`);
     } catch (downloadError) {
       Alert.alert(
@@ -5788,37 +6141,83 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
       }
       let normalizedDetail = normalizePropertyDetail(detail as AdminRecord, record);
       if (module.name === 'AdminProperties') {
+        const listingTypeRaw = String(
+          normalizedDetail.listingType ??
+          normalizedDetail.purpose ??
+          record.listingType ??
+          record.purpose ??
+          'RENT',
+        ).trim().toUpperCase();
+        const reviewType = listingTypeRaw === 'LEASE' ? 'LEASE' : 'RENT';
+        const [mediaItems, reviewHistoryResult] = await Promise.allSettled([
+          getPropertyMediaItems(recordId),
+          getUnifiedPropertyReviewHistory(reviewType, recordId, sessionStore.getUser()?.role),
+        ]);
         normalizedDetail = {
           ...normalizedDetail,
-          media: await getPropertyMediaItems(recordId),
+          media: mediaItems.status === 'fulfilled' ? mediaItems.value : getPropertyMedia(normalizedDetail),
+          ...(reviewHistoryResult.status === 'fulfilled'
+            ? { auditHistory: reviewHistoryResult.value, auditHistoryError: undefined }
+            : {
+              auditHistoryError:
+                reviewHistoryResult.reason instanceof Error
+                  ? reviewHistoryResult.reason.message
+                  : 'Unable to load audit and review history.',
+            }),
         };
       } else if (module.name === 'AdminRent') {
-        try {
+        const [mediaResult, reviewHistoryResult] = await Promise.allSettled([
+          getPmsAdminRentMedia(recordId),
+          getUnifiedPropertyReviewHistory('RENT', recordId, sessionStore.getUser()?.role),
+        ]);
+        if (mediaResult.status === 'fulfilled') {
           normalizedDetail = {
             ...normalizedDetail,
-            media: await getPmsAdminRentMedia(recordId),
+            media: mediaResult.value,
             mediaLoadError: undefined,
           };
-        } catch (mediaError) {
-          if (getPropertyMedia(normalizedDetail).length === 0) {
-            normalizedDetail.mediaLoadError = mediaError instanceof Error
-              ? mediaError.message
-              : 'Unable to load rental property photos and videos.';
-          }
+        } else if (getPropertyMedia(normalizedDetail).length === 0) {
+          normalizedDetail.mediaLoadError = mediaResult.reason instanceof Error
+            ? mediaResult.reason.message
+            : 'Unable to load rental property photos and videos.';
+        }
+        if (reviewHistoryResult.status === 'fulfilled') {
+          normalizedDetail = {
+            ...normalizedDetail,
+            auditHistory: reviewHistoryResult.value,
+            auditHistoryError: undefined,
+          };
+        } else {
+          normalizedDetail.auditHistoryError = reviewHistoryResult.reason instanceof Error
+            ? reviewHistoryResult.reason.message
+            : 'Unable to load audit and review history.';
         }
       } else if (module.name === 'AdminLease') {
-        try {
+        const [mediaResult, reviewHistoryResult] = await Promise.allSettled([
+          getPmsAdminLeaseMedia(recordId),
+          getUnifiedPropertyReviewHistory('LEASE', recordId, sessionStore.getUser()?.role),
+        ]);
+        if (mediaResult.status === 'fulfilled') {
           normalizedDetail = {
             ...normalizedDetail,
-            media: await getPmsAdminLeaseMedia(recordId),
+            media: mediaResult.value,
             mediaLoadError: undefined,
           };
-        } catch (mediaError) {
-          if (getPropertyMedia(normalizedDetail).length === 0) {
-            normalizedDetail.mediaLoadError = mediaError instanceof Error
-              ? mediaError.message
-              : 'Unable to load lease property photos and videos.';
-          }
+        } else if (getPropertyMedia(normalizedDetail).length === 0) {
+          normalizedDetail.mediaLoadError = mediaResult.reason instanceof Error
+            ? mediaResult.reason.message
+            : 'Unable to load lease property photos and videos.';
+        }
+        if (reviewHistoryResult.status === 'fulfilled') {
+          normalizedDetail = {
+            ...normalizedDetail,
+            auditHistory: reviewHistoryResult.value,
+            auditHistoryError: undefined,
+          };
+        } else {
+          normalizedDetail.auditHistoryError = reviewHistoryResult.reason instanceof Error
+            ? reviewHistoryResult.reason.message
+            : 'Unable to load audit and review history.';
         }
       } else if (module.name === 'AdminProjects') {
         const images = await getProjectImages(recordId);
@@ -6363,6 +6762,79 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                     : 'Record actual cash collections only after receiving funds. Online payments are verified by the backend.'}
                 </AppText>
               </View>
+
+              {/* KPI Summary Strip */}
+              {(() => {
+                const allPaymentRecords = data ?? [];
+                const totalCases = allPaymentRecords.length;
+                const paidCount = allPaymentRecords.filter(r => isPaymentCleared(r)).length;
+                const pendingCount = Math.max(0, totalCases - paidCount);
+                return (
+                  <>
+                    <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                      <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 10 }}>
+                        <AppText variant="caption" color="#64748B" style={{ fontSize: 10, fontWeight: '700' }}>TOTAL CASES</AppText>
+                        <AppText variant="h3" color="#0F172A" style={{ fontWeight: '800', marginTop: 2 }}>{totalCases}</AppText>
+                      </View>
+                      <View style={{ flex: 1, backgroundColor: '#ECFDF5', borderRadius: 12, borderWidth: 1, borderColor: '#BBF7D0', padding: 10 }}>
+                        <AppText variant="caption" color="#15803D" style={{ fontSize: 10, fontWeight: '700' }}>COMPLETED</AppText>
+                        <AppText variant="h3" color="#15803D" style={{ fontWeight: '800', marginTop: 2 }}>{paidCount}</AppText>
+                      </View>
+                      <View style={{ flex: 1, backgroundColor: '#FFFBEB', borderRadius: 12, borderWidth: 1, borderColor: '#FDE68A', padding: 10 }}>
+                        <AppText variant="caption" color="#B45309" style={{ fontSize: 10, fontWeight: '700' }}>PENDING</AppText>
+                        <AppText variant="h3" color="#B45309" style={{ fontWeight: '800', marginTop: 2 }}>{pendingCount}</AppText>
+                      </View>
+                    </View>
+
+                    {/* Search Bar */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, paddingHorizontal: 10, marginBottom: 10 }}>
+                      <Icon name="search" size={16} color="#94A3B8" />
+                      <TextInput
+                        value={search}
+                        onChangeText={setSearch}
+                        placeholder="Search by ID, tenant name, phone, email, property..."
+                        placeholderTextColor="#94A3B8"
+                        style={{ flex: 1, height: 40, fontSize: 13, color: '#0F172A', marginLeft: 8 }}
+                      />
+                      {search ? (
+                        <Pressable onPress={() => setSearch('')} hitSlop={8}>
+                          <Icon name="x" size={16} color="#94A3B8" />
+                        </Pressable>
+                      ) : null}
+                    </View>
+
+                    {/* Status Filter Pills */}
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginBottom: 10 }}>
+                      {([
+                        { key: 'ALL', label: `All Status (${totalCases})` },
+                        { key: 'PAID_READY', label: `Paid / Complete (${paidCount})` },
+                        { key: 'PENDING', label: `Pending (${pendingCount})` },
+                      ] as const).map(tab => {
+                        const active = paymentStatusFilter === tab.key;
+                        return (
+                          <Pressable
+                            key={tab.key}
+                            onPress={() => setPaymentStatusFilter(tab.key)}
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 7,
+                              borderRadius: 999,
+                              backgroundColor: active ? '#7F1D1D' : '#FFFFFF',
+                              borderWidth: 1,
+                              borderColor: active ? '#7F1D1D' : '#CBD5E1',
+                            }}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}>
+                            <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '700', fontSize: 12 }}>
+                              {tab.label}
+                            </AppText>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </>
+                );
+              })()}
 
               {/* Section Header */}
               <View style={styles.paymentCasesSectionRow}>
@@ -7448,7 +7920,117 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
             </AppText>
           </View>
         ) : null}
-        {module.name === 'AdminStaff' || module.name === 'AdminInvitations' || module.name === 'AdminPayments' ||
+        {module.name === 'AdminInterests' ? (() => {
+          const allInterests = data ?? [];
+          const todayKey = new Date().toISOString().slice(0, 10);
+          let openCount = 0;
+          let refollowupCount = 0;
+          let convertedCount = 0;
+          let closedCount = 0;
+          let todayCount = 0;
+          allInterests.forEach(item => {
+            const d = getInterestDetails(item, interestStaffList);
+            if (d.status === 'OPEN') openCount += 1;
+            else if (d.status === 'REFOLLOWUP') refollowupCount += 1;
+            else if (d.status === 'CONVERTED') convertedCount += 1;
+            else if (d.status === 'CLOSED' || d.status === 'NOT_INTERESTED') closedCount += 1;
+            if (d.nextFollowupAt && String(d.nextFollowupAt).slice(0, 10) === todayKey) {
+              todayCount += 1;
+            }
+          });
+          const kpiCards: Array<{
+            key: 'OPEN' | 'REFOLLOWUP' | 'CONVERTED' | 'CLOSED_DROPPED' | 'TODAY';
+            label: string;
+            count: number;
+            accent: string;
+            bg: string;
+          }> = [
+              { key: 'OPEN', label: 'Open', count: openCount, accent: '#2563EB', bg: '#EFF6FF' },
+              { key: 'REFOLLOWUP', label: 'Re-follow-up', count: refollowupCount, accent: '#D97706', bg: '#FFFBEB' },
+              { key: 'CONVERTED', label: 'Converted', count: convertedCount, accent: '#15803D', bg: '#F0FDF4' },
+              { key: 'CLOSED_DROPPED', label: 'Closed / Dropped', count: closedCount, accent: '#DC2626', bg: '#FEF2F2' },
+              { key: 'TODAY', label: 'Scheduled Today', count: todayCount, accent: '#334155', bg: '#F8FAFC' },
+            ];
+          return (
+            <View style={{ marginBottom: 12, gap: 10 }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
+                {kpiCards.map(kpi => {
+                  const active = interestStatusFilter === kpi.key;
+                  return (
+                    <Pressable
+                      key={kpi.key}
+                      onPress={() => setInterestStatusFilter(curr => (curr === kpi.key ? 'ALL' : kpi.key))}
+                      style={{
+                        minWidth: 108,
+                        backgroundColor: active ? kpi.bg : '#FFFFFF',
+                        borderRadius: 10,
+                        borderWidth: 1.5,
+                        borderColor: active ? kpi.accent : '#E2E8F0',
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                      }}
+                    >
+                      <AppText variant="caption" color={colors.muted} numberOfLines={1} style={{ fontSize: 11 }}>
+                        {kpi.label}
+                      </AppText>
+                      <AppText variant="h2" color={kpi.accent} style={{ fontWeight: '800', marginTop: 2 }}>
+                        {kpi.count}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {(['ALL', 'LEASE'] as const).map(typeOpt => {
+                    const active = interestTypeFilter === typeOpt;
+                    return (
+                      <Pressable
+                        key={typeOpt}
+                        onPress={() => setInterestTypeFilter(typeOpt)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          backgroundColor: active ? '#7F1D1D' : '#FFFFFF',
+                          borderWidth: 1,
+                          borderColor: active ? '#7F1D1D' : '#CBD5E1',
+                        }}
+                      >
+                        <AppText variant="caption" color={active ? '#FFFFFF' : colors.body} style={{ fontWeight: '700' }}>
+                          {typeOpt === 'ALL' ? 'All Types' : 'Lease'}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                  {interestStatusFilter !== 'ALL' ? (
+                    <Pressable
+                      onPress={() => setInterestStatusFilter('ALL')}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        backgroundColor: '#F1F5F9',
+                      }}
+                    >
+                      <AppText variant="caption" color={colors.ink} style={{ fontWeight: '600' }}>
+                        Clear status ×
+                      </AppText>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <AppText variant="caption" color={colors.muted}>
+                  Showing {filteredRecords.length} of {allInterests.length}
+                </AppText>
+              </View>
+            </View>
+          );
+        })() : null}
+        {module.name === 'AdminStaff' || module.name === 'AdminInvitations' || module.name === 'AdminPayments' || module.name === 'AdminInterests' ||
           requestedKycApplicationId !== undefined ? null : (
           <AppText variant="caption" color={colors.muted} style={styles.resultCount}>
             {filteredRecords.length} {filteredRecords.length === 1 ? 'record' : 'records'}
@@ -8529,7 +9111,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                 </View>
 
                 {/* Primary Decision Buttons: Approve & Reject */}
-                {sessionStore.getUser()?.role !== 'STAFF' ? (
+                {sessionStore.getUser()?.role !== 'STAFF' && !['APPROVED', 'REJECTED', 'WITHDRAWN'].includes(status) ? (
                   <View style={styles.tenantAppDecisionRow}>
                     <Pressable
                       accessibilityRole="button"
@@ -8545,6 +9127,32 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                       <Icon name="x" size={16} color="#7A1528" strokeWidth={2.5} />
                       <AppText style={styles.tenantAppRejectText}>Reject</AppText>
                     </Pressable>
+                  </View>
+                ) : ['APPROVED', 'REJECTED', 'WITHDRAWN'].includes(status) ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      paddingVertical: 9,
+                      paddingHorizontal: 12,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: status === 'APPROVED' ? '#BBF7D0' : status === 'REJECTED' ? '#FECACA' : '#DDD6FE',
+                      backgroundColor: status === 'APPROVED' ? '#F0FDF4' : status === 'REJECTED' ? '#FEF2F2' : '#F5F3FF',
+                    }}>
+                    <Icon
+                      name={status === 'APPROVED' ? 'checkCircle' : status === 'REJECTED' ? 'x' : 'alert'}
+                      size={15}
+                      color={status === 'APPROVED' ? '#15803D' : status === 'REJECTED' ? '#B91C1C' : '#6D28D9'}
+                    />
+                    <AppText
+                      variant="caption"
+                      color={status === 'APPROVED' ? '#15803D' : status === 'REJECTED' ? '#B91C1C' : '#6D28D9'}
+                      style={{ fontWeight: '700' }}>
+                      Application {status.replace(/_/g, ' ')}
+                    </AppText>
                   </View>
                 ) : null}
 
@@ -8618,6 +9226,358 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                     )}
                   </View>
                 ) : null}
+              </Card>
+            );
+          })() : module.name === 'AdminInterests' ? (() => {
+            const info = getInterestDetails(record, interestStaffList);
+            const recordId = getRecordId(record);
+            const statusLabel =
+              INTEREST_FOLLOWUP_STATUS_OPTIONS.find(opt => opt.value === info.status)?.label ??
+              info.status.replace(/_/g, ' ');
+            const badgePalette =
+              info.status === 'OPEN'
+                ? { bg: '#EFF6FF', border: '#BFDBFE', text: '#2563EB' }
+                : info.status === 'REFOLLOWUP'
+                  ? { bg: '#FFFBEB', border: '#FDE68A', text: '#D97706' }
+                  : info.status === 'CONVERTED'
+                    ? { bg: '#F0FDF4', border: '#BBF7D0', text: '#15803D' }
+                    : { bg: '#FEF2F2', border: '#FECACA', text: '#DC2626' };
+            const listingTypeTag = String(
+              record.listingType ??
+              record.purpose ??
+              (record.property && typeof record.property === 'object'
+                ? (record.property as AdminRecord).listingType ?? (record.property as AdminRecord).purpose
+                : ''),
+            ).trim().toUpperCase();
+            const initialChar = (info.customerName.trim().charAt(0) || 'C').toUpperCase();
+
+            return (
+              <Card key={String(recordId ?? index)} style={[styles.recordCard, { borderColor: '#E2E8F0', padding: 14 }]}>
+                <Pressable
+                  onPress={() => openInterestDetail(record)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open property interest for ${info.customerName}`}
+                >
+                  {/* Top Meta Row: #ID + Date + Status Pill */}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <AppText variant="caption" color={colors.ink} style={{ fontWeight: '800' }}>
+                        #{String(recordId ?? '—')}
+                      </AppText>
+                      {info.createdAt ? (
+                        <AppText variant="caption" color={colors.muted}>
+                          · {formatAuditTimestamp(info.createdAt)}
+                        </AppText>
+                      ) : null}
+                    </View>
+                    <View style={{ paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, backgroundColor: badgePalette.bg, borderWidth: 1, borderColor: badgePalette.border }}>
+                      <AppText variant="caption" color={badgePalette.text} style={{ fontWeight: '700', fontSize: 11 }}>
+                        {statusLabel}
+                      </AppText>
+                    </View>
+                  </View>
+
+                  {/* Customer Avatar + Name + Contact */}
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+                    <View style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 18,
+                      backgroundColor: '#FEF2F2',
+                      borderWidth: 1,
+                      borderColor: '#FECACA',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      marginTop: 2,
+                    }}>
+                      <AppText variant="label" color="#940106" style={{ fontWeight: '800' }}>
+                        {initialChar}
+                      </AppText>
+                    </View>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <AppText variant="label" color={colors.ink} numberOfLines={1} style={{ fontSize: 15, fontWeight: '700' }}>
+                        {info.customerName}
+                      </AppText>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Icon name="phone" size={12} color={colors.muted} />
+                        <AppText variant="caption" color={colors.body}>
+                          {info.customerPhone || 'Phone not provided'}
+                        </AppText>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Icon name="mail" size={12} color={colors.muted} />
+                        <AppText variant="caption" color={colors.body} numberOfLines={1}>
+                          {info.customerEmail || 'Email not provided'}
+                        </AppText>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Property + Assigned Staff Chips */}
+                  <View style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    marginTop: 10,
+                    paddingTop: 10,
+                    borderTopWidth: 1,
+                    borderTopColor: '#F1F5F9',
+                  }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                      <Icon name="building" size={13} color={colors.primary} />
+                      <AppText variant="caption" color={colors.ink} numberOfLines={1} style={{ fontWeight: '600', flexShrink: 1 }}>
+                        {info.propertyTitle}
+                      </AppText>
+                      {listingTypeTag === 'RENT' || listingTypeTag === 'LEASE' ? (
+                        <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: '#EEF2FF' }}>
+                          <AppText variant="caption" color="#4338CA" style={{ fontSize: 10, fontWeight: '700' }}>
+                            {listingTypeTag}
+                          </AppText>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                      <Icon name="user" size={11} color={colors.muted} />
+                      <AppText variant="caption" color={info.assignedStaffName ? colors.ink : colors.muted} style={{ fontSize: 11, fontWeight: '600' }}>
+                        {info.assignedStaffName || 'Unassigned'}
+                      </AppText>
+                    </View>
+                  </View>
+
+                  {info.nextFollowupAt || info.lastNote ? (
+                    <View style={{ marginTop: 8, backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8, gap: 2 }}>
+                      {info.nextFollowupAt ? (
+                        <AppText variant="caption" color="#B45309" style={{ fontWeight: '600', fontSize: 11 }}>
+                          Next Follow-up: {formatAuditTimestamp(info.nextFollowupAt)}
+                        </AppText>
+                      ) : null}
+                      {info.lastNote ? (
+                        <AppText variant="caption" color={colors.muted} numberOfLines={2} style={{ fontSize: 12 }}>
+                          {info.lastNote}
+                        </AppText>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </Pressable>
+
+                {/* Website-style Action Bar */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                  {isAdmin ? (
+                    <Button
+                      label={info.assignedStaffName ? 'Reassign' : 'Assign Staff'}
+                      variant="outline"
+                      fullWidth={false}
+                      style={{ paddingVertical: 6, paddingHorizontal: 10, borderColor: '#FECACA', backgroundColor: '#FFF5F5' }}
+                      textColor="#940106"
+                      onPress={() => openAction(record, 'assignStaff')}
+                    />
+                  ) : null}
+                  {isAdmin ? (
+                    <Button
+                      label="Invite"
+                      variant="outline"
+                      fullWidth={false}
+                      style={{ paddingVertical: 6, paddingHorizontal: 10, borderColor: '#CBD5E1', backgroundColor: '#FFFFFF' }}
+                      textColor="#0F172A"
+                      onPress={() => openInterestInviteModal(record)}
+                    />
+                  ) : null}
+                  <Button
+                    label={historyLoading && expandedHistoryId === String(recordId)
+                      ? 'Loading…'
+                      : expandedHistoryId === String(recordId)
+                        ? 'Hide'
+                        : 'History'}
+                    variant="outline"
+                    fullWidth={false}
+                    style={{ paddingVertical: 6, paddingHorizontal: 10 }}
+                    disabled={historyLoading}
+                    onPress={() => { loadInterestHistory(record); }}
+                  />
+                </View>
+
+                {expandedHistoryId === String(recordId) ? (
+                  <View style={styles.workflowRecords}>
+                    {historyError ? (
+                      <>
+                        <AppText color={colors.error} style={styles.operationError}>{historyError}</AppText>
+                        <Button
+                          label="Retry"
+                          variant="outline"
+                          fullWidth={false}
+                          style={styles.actionButton}
+                          disabled={historyLoading}
+                          onPress={() => { loadInterestHistory(record, true); }}
+                        />
+                      </>
+                    ) : historyLoading ? (
+                      <LoadingView label="Loading history…" />
+                    ) : (
+                      renderAuditTimeline(historyRecords)
+                    )}
+                  </View>
+                ) : null}
+              </Card>
+            );
+          })() : (module.name as string) === 'AdminAgreements' ? (() => {
+            const caseId = String(getRecordId(record) ?? '—');
+            const tenantName =
+              getDisplayValue(record, ['tenantName', 'applicantName', 'customerName', 'fullName']) ??
+              getRecordTitle(record);
+            const propId = getDisplayValue(record, ['propertyId']);
+            const propType = resolveOnboardingPropType(record, propertyLookupById);
+            const phone = getDisplayValue(record, ['mobileNumber', 'phone', 'phoneNumber', 'tenantPhone']);
+            const email = getDisplayValue(record, ['emailAddress', 'email', 'tenantEmail']);
+            const stage = getOnboardingStage(record);
+            const isCompleted = stage === 'COMPLETED';
+            const submittedAt = getDisplayValue(record, ['submittedAt', 'createdAt', 'updatedAt']);
+            const isHighlighted = highlightCaseId !== '' && caseId === highlightCaseId;
+
+            return (
+              <Card
+                key={caseId}
+                style={[
+                  styles.recordCard,
+                  isHighlighted
+                    ? { borderColor: '#7F1D1D', borderWidth: 2, backgroundColor: '#FEF2F2', padding: 14, gap: 10 }
+                    : { borderColor: '#E2E8F0', padding: 14, gap: 10 },
+                ]}>
+                {/* Top Row: #CaseID pill + Tenant Name + Stage pill */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: '#EEF2FF' }}>
+                      <AppText variant="caption" color="#4338CA" style={{ fontWeight: '800', fontSize: 11 }}>
+                        #{caseId}
+                      </AppText>
+                    </View>
+                    <AppText variant="label" color="#0F172A" numberOfLines={1} style={{ fontSize: 15, fontWeight: '800', flexShrink: 1 }}>
+                      {tenantName}
+                    </AppText>
+                  </View>
+                  <View style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 9,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: isCompleted ? '#BBF7D0' : '#C7D2FE',
+                    backgroundColor: isCompleted ? '#F0FDF4' : '#EEF2FF',
+                  }}>
+                    <AppText variant="caption" color={isCompleted ? '#15803D' : '#4338CA'} style={{ fontSize: 10, fontWeight: '700' }}>
+                      ● {isCompleted ? 'Completed' : stage.replace(/_/g, ' ')}
+                    </AppText>
+                  </View>
+                </View>
+
+                {/* Property, Contact & Date Info */}
+                <View style={{ backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, gap: 5, borderWidth: 1, borderColor: '#F1F5F9' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                      <Icon name="building" size={13} color="#7F1D1D" />
+                      <AppText variant="caption" color="#0F172A" style={{ fontWeight: '600' }} numberOfLines={1}>
+                        {propId ? `Property #${propId}` : 'Assigned Property'}
+                      </AppText>
+                      <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, backgroundColor: '#E2E8F0' }}>
+                        <AppText variant="caption" color="#334155" style={{ fontSize: 10, fontWeight: '700' }}>
+                          {propType}
+                        </AppText>
+                      </View>
+                    </View>
+                    {submittedAt ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Icon name="calendar" size={11} color="#64748B" />
+                        <AppText variant="caption" color="#64748B" style={{ fontSize: 11 }}>
+                          {formatRentDate(submittedAt)}
+                        </AppText>
+                      </View>
+                    ) : null}
+                  </View>
+                  {phone ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Icon name="phone" size={12} color="#64748B" />
+                      <AppText variant="caption" color="#475569">{phone}</AppText>
+                    </View>
+                  ) : null}
+                  {email ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Icon name="mail" size={12} color="#64748B" />
+                      <AppText variant="caption" color="#475569" numberOfLines={1}>{email}</AppText>
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* Website-style Action Bar */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Pressable
+                    onPress={() => openAgreementManager(record)}
+                    style={{
+                      flex: 1,
+                      minWidth: 120,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      paddingVertical: 9,
+                      paddingHorizontal: 10,
+                      borderRadius: 8,
+                      backgroundColor: '#7F1D1D',
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View and verify agreements for ${tenantName}`}>
+                    <Icon name="eye" size={14} color="#FFFFFF" />
+                    <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 12 }}>
+                      View & Verify
+                    </AppText>
+                  </Pressable>
+                  {canManageAgreements ? (
+                    <Pressable
+                      onPress={() => openAgreementEditor(record)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        paddingVertical: 9,
+                        paddingHorizontal: 12,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: '#CBD5E1',
+                        backgroundColor: '#FFFFFF',
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="New agreement">
+                      <Icon name="plusCircle" size={14} color="#0F172A" />
+                      <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700', fontSize: 12 }}>
+                        New
+                      </AppText>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => navigation.navigate('AdminPayments')}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                      paddingVertical: 9,
+                      paddingHorizontal: 12,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: '#BBF7D0',
+                      backgroundColor: '#F0FDF4',
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open payments">
+                    <Icon name="creditCard" size={13} color="#15803D" />
+                    <AppText variant="caption" color="#15803D" style={{ fontWeight: '700', fontSize: 12 }}>
+                      Payments →
+                    </AppText>
+                  </Pressable>
+                </View>
               </Card>
             );
           })() : (
@@ -8971,21 +9931,30 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                           label="Review Application →"
                           fullWidth={false}
                           style={{ ...styles.actionButton, backgroundColor: '#1D4ED8', borderColor: '#1D4ED8' }}
-                          onPress={() => navigation.navigate('AdminApplications' as any)}
+                          onPress={() => {
+                            const cid = getRecordId(record);
+                            navigation.navigate('AdminApplications' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                          }}
                         />
                       ) : stage === 'KYC' ? (
                         <Button
                           label="Review KYC Docs →"
                           fullWidth={false}
                           style={{ ...styles.actionButton, backgroundColor: '#6D48C6', borderColor: '#6D48C6' }}
-                          onPress={() => navigation.navigate('AdminKyc' as any)}
+                          onPress={() => {
+                            const cid = getRecordId(record);
+                            navigation.navigate('AdminKyc' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                          }}
                         />
                       ) : stage === 'AGREEMENT' ? (
                         <Button
                           label="Manage Agreements →"
                           fullWidth={false}
                           style={{ ...styles.actionButton, backgroundColor: '#B45309', borderColor: '#B45309' }}
-                          onPress={() => navigation.navigate('AdminAgreements' as any)}
+                          onPress={() => {
+                            const cid = getRecordId(record);
+                            navigation.navigate('AdminAgreements' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                          }}
                         />
                       ) : stage === 'PAYMENT' ? (
                         <>
@@ -9165,20 +10134,6 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                         </>
                       );
                     })() : null}
-                    {module.name === 'AdminInterests' ? (
-                      <Button
-                        label={historyLoading && expandedHistoryId === String(getRecordId(record))
-                          ? 'Loading history…'
-                          : expandedHistoryId === String(getRecordId(record))
-                            ? 'Hide history'
-                            : 'Follow-up history'}
-                        variant="ghost"
-                        fullWidth={false}
-                        style={styles.actionButton}
-                        disabled={historyLoading}
-                        onPress={() => { loadInterestHistory(record); }}
-                      />
-                    ) : null}
                     {(isReadOnly || module.name === 'AdminMoveIn' ? [] : ACTIONS[module.name] ?? [])
                       .filter(item => !(
                         sessionStore.getUser()?.role === 'STAFF' &&
@@ -9189,6 +10144,25 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                         if (module.name === 'AdminApplications') {
                           const status = getTenantApplicationStatus(record);
                           if (['APPROVED', 'REJECTED', 'WITHDRAWN'].includes(status) && (item.action === 'approve' || item.action === 'reject')) return false;
+                        }
+                        if (module.name === 'AdminKyc' && item.action === 'requestKyc') {
+                          const kycState = String(
+                            record.kycStatus ?? record.status ?? '',
+                          ).trim().toUpperCase();
+                          if (
+                            [
+                              'FULLY_VERIFIED',
+                              'VERIFIED',
+                              'APPROVED',
+                              'SUBMITTED',
+                              'AWAITING_REVIEW',
+                              'PENDING_REVIEW',
+                              'REQUESTED',
+                              'KYC_REQUESTED',
+                            ].includes(kycState)
+                          ) {
+                            return false;
+                          }
                         }
                         return true;
                       })
@@ -9216,7 +10190,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                   </View>
                 </>
               )}
-              {(module.name === 'AdminInterests' || module.name === 'AdminTenants') &&
+              {module.name === 'AdminTenants' &&
                 expandedHistoryId === String(getRecordId(record)) ? (
                 <View style={styles.workflowRecords}>
                   {historyError ? (
@@ -9240,100 +10214,321 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
               ) : null}
               {expandedWorkflowId === String(getRecordId(record)) ? (
                 <View style={styles.workflowRecords}>
-                  {module.name === 'AdminKyc' ? (
-                    <>
-                      <AppText variant="label">
-                        Case #{String(getRecordId(record) ?? '—')} · Documents
-                      </AppText>
-                      <AppText variant="caption" color={colors.muted}>
-                        Confirm tenant, property, and case identity before making a document decision.
-                      </AppText>
-                      <View style={styles.actionButtons}>
-                        <Button
-                          label={workflowLoading ? 'Refreshing…' : 'Refresh documents'}
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          disabled={workflowLoading}
-                          onPress={() => { loadWorkflowRecords(record, true); }}
-                        />
-                        <Button
-                          label={kycRequestsLoading && kycRequestsCaseId === String(getRecordId(record))
-                            ? 'Loading request history…'
-                            : kycRequestsCaseId === String(getRecordId(record))
-                              ? 'Hide request history'
-                              : 'KYC Requests History'}
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          disabled={kycRequestsLoading}
-                          onPress={() => { loadKycRequestHistory(record); }}
-                        />
-                        <Button
-                          label="Request KYC"
-                          variant="primary"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => { openAction(record, 'requestKyc'); }}
-                        />
-                        {isAdmin ? (
-                          <Button
-                            label="Upload KYC Doc"
-                            variant="outline"
-                            fullWidth={false}
-                            style={styles.actionButton}
-                            onPress={() => openKycUpload(record)}
-                          />
-                        ) : null}
-                      </View>
-                      {(hasRequiredAcceptedKycDocuments(workflowRecords) ||
-                        Boolean(workflowSummary && hasRequiredAcceptedKycSummary(workflowSummary))) ? (
-                        <View style={{ padding: 12, borderRadius: 12, backgroundColor: '#FDF2F2', borderWidth: 1, borderColor: '#B7E4C7' }}>
-                          <AppText variant="label" color="#940106">
-                            KYC Fully Verified &amp; Accepted
-                          </AppText>
-                          <AppText variant="caption" color="#940106">
-                            Accepted IDENTITY and ADDRESS_PROOF documents are present for this case.
-                          </AppText>
-                          <Button
-                            label="Next: Agreements"
-                            variant="outline"
-                            fullWidth={false}
-                            style={styles.actionButton}
-                            onPress={() => navigation.navigate('AdminAgreements')}
-                          />
+                  {module.name === 'AdminKyc' ? (() => {
+                    const caseId = String(getRecordId(record) ?? '—');
+                    const tenantName =
+                      getDisplayValue(record, ['tenantName', 'applicantName', 'customerName', 'fullName']) ??
+                      `Case #${caseId}`;
+                    const totalDocs = workflowRecords.length;
+                    const acceptedDocs = workflowRecords.filter(d =>
+                      ['ACCEPTED', 'VERIFIED', 'APPROVED'].includes(getKycDocumentStatus(d)),
+                    ).length;
+                    const rejectedDocs = workflowRecords.filter(d =>
+                      ['REJECTED', 'CORRECTION_REQUIRED'].includes(getKycDocumentStatus(d)),
+                    ).length;
+                    const requestCount =
+                      kycRequestsCaseId === caseId ? kycRequestsForCase.length : 0;
+                    const isKycVerified =
+                      hasRequiredAcceptedKycDocuments(workflowRecords) ||
+                      Boolean(workflowSummary && hasRequiredAcceptedKycSummary(workflowSummary));
+                    const kycStatusUpper = String(
+                      (workflowSummary && getDisplayValue(workflowSummary, ['status', 'kycStatus', 'completionStatus'])) ??
+                      record.kycStatus ??
+                      record.status ??
+                      '',
+                    ).trim().toUpperCase();
+                    const isKycAlreadyRequested =
+                      isKycVerified ||
+                      totalDocs > 0 ||
+                      requestCount > 0 ||
+                      ['REQUESTED', 'KYC_REQUESTED', 'SUBMITTED', 'AWAITING_REVIEW', 'PENDING_REVIEW', 'FULLY_VERIFIED', 'VERIFIED', 'APPROVED'].includes(kycStatusUpper);
+
+                    return (
+                      <Modal
+                        visible={true}
+                        transparent
+                        animationType="fade"
+                        onRequestClose={() => {
+                          setExpandedWorkflowId(null);
+                          setWorkflowRecords([]);
+                          setWorkflowSummary(null);
+                        }}>
+                        <View style={styles.modalBackdrop}>
+                          <View style={[styles.modalCard, { maxHeight: '88%', padding: 16 }]}>
+                            <ScrollView
+                              showsVerticalScrollIndicator={false}
+                              keyboardShouldPersistTaps="handled"
+                              contentContainerStyle={{ gap: 12 }}>
+                              {/* Header */}
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                  <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: '#7F1D1D', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Icon name="shield" size={18} color="#FFFFFF" />
+                                  </View>
+                                  <View style={{ flex: 1 }}>
+                                    <AppText variant="label" color="#0F172A" numberOfLines={1} style={{ fontSize: 15, fontWeight: '800' }}>
+                                      KYC Documents &amp; Compliance — {tenantName}
+                                    </AppText>
+                                    <AppText variant="caption" color="#64748B">
+                                      Onboarding Case #{caseId}
+                                    </AppText>
+                                  </View>
+                                </View>
+                                <Pressable
+                                  onPress={() => {
+                                    setExpandedWorkflowId(null);
+                                    setWorkflowRecords([]);
+                                    setWorkflowSummary(null);
+                                  }}
+                                  hitSlop={8}
+                                  style={{ padding: 6 }}
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Close KYC details">
+                                  <Icon name="x" size={18} color="#64748B" />
+                                </Pressable>
+                              </View>
+
+                              {/* 4 KPI Summary Cards (2x2 Grid) */}
+                              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                                <View style={{ flex: 1, minWidth: '46%', backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', padding: 12 }}>
+                                  <AppText variant="caption" color="#64748B" style={{ fontSize: 10, fontWeight: '700' }}>
+                                    TOTAL DOCUMENTS
+                                  </AppText>
+                                  <AppText variant="h2" color="#0F172A" style={{ fontWeight: '800', marginTop: 4 }}>
+                                    {totalDocs}
+                                  </AppText>
+                                </View>
+                                <View style={{ flex: 1, minWidth: '46%', backgroundColor: '#F0FDF4', borderRadius: 10, borderWidth: 1, borderColor: '#BBF7D0', padding: 12 }}>
+                                  <AppText variant="caption" color="#15803D" style={{ fontSize: 10, fontWeight: '700' }}>
+                                    ACCEPTED / VERIFIED
+                                  </AppText>
+                                  <AppText variant="h2" color="#15803D" style={{ fontWeight: '800', marginTop: 4 }}>
+                                    {acceptedDocs}
+                                  </AppText>
+                                </View>
+                                <View style={{ flex: 1, minWidth: '46%', backgroundColor: '#FEF2F2', borderRadius: 10, borderWidth: 1, borderColor: '#FECACA', padding: 12 }}>
+                                  <AppText variant="caption" color="#B91C1C" style={{ fontSize: 10, fontWeight: '700' }}>
+                                    REJECTED / CORRECTIONS
+                                  </AppText>
+                                  <AppText variant="h2" color="#B91C1C" style={{ fontWeight: '800', marginTop: 4 }}>
+                                    {rejectedDocs}
+                                  </AppText>
+                                </View>
+                                <Pressable
+                                  onPress={() => { loadKycRequestHistory(record); }}
+                                  style={{ flex: 1, minWidth: '46%', backgroundColor: '#FFFBEB', borderRadius: 10, borderWidth: 1, borderColor: '#FDE68A', padding: 12 }}>
+                                  <AppText variant="caption" color="#B45309" style={{ fontSize: 10, fontWeight: '700' }}>
+                                    KYC REQUESTS
+                                  </AppText>
+                                  <AppText variant="h2" color="#B45309" style={{ fontWeight: '800', marginTop: 4 }}>
+                                    {requestCount}
+                                  </AppText>
+                                </Pressable>
+                              </View>
+
+                              {/* Uploaded Files Header */}
+                              <View style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, backgroundColor: '#FFFFFF', overflow: 'hidden' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+                                  <AppText variant="caption" color="#0F172A" style={{ fontWeight: '800', letterSpacing: 0.4 }}>
+                                    UPLOADED FILES
+                                  </AppText>
+                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                    <Pressable
+                                      onPress={() => { loadWorkflowRecords(record, true); }}
+                                      disabled={workflowLoading}
+                                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                      <Icon name="refresh" size={13} color="#64748B" />
+                                    </Pressable>
+                                    <Pressable
+                                      onPress={() => { openAction(record, 'requestKyc'); }}
+                                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                      <Icon name="plusCircle" size={14} color="#7F1D1D" />
+                                      <AppText variant="caption" color="#7F1D1D" style={{ fontWeight: '700', fontSize: 11 }}>
+                                        {isKycAlreadyRequested ? 'Request Additional Doc' : 'Request KYC'}
+                                      </AppText>
+                                    </Pressable>
+                                  </View>
+                                </View>
+
+                                {workflowRecords.length === 0 ? (
+                                  <View style={{ padding: 16, alignItems: 'center' }}>
+                                    <AppText variant="caption" color="#64748B">
+                                      No KYC documents uploaded yet.
+                                    </AppText>
+                                  </View>
+                                ) : (
+                                  workflowRecords.map((doc, docIdx) => {
+                                    const docId = doc.id ?? doc.documentId;
+                                    const docType = (getKycDocumentType(doc) || 'DOCUMENT').replace(/_/g, ' ');
+                                    const docStatus = getKycDocumentStatus(doc) || 'PENDING';
+                                    const isAccepted = docStatus === 'ACCEPTED' || docStatus === 'VERIFIED';
+                                    const isRejected = docStatus === 'REJECTED' || docStatus === 'CORRECTION_REQUIRED';
+                                    const fileName = getDisplayValue(doc, ['fileName', 'originalFileName', 'name']) ?? `${docType.replace(/\s+/g, '_')}_document.pdf`;
+                                    const reviewNote = getDisplayValue(doc, ['reviewReason', 'rejectionReason', 'feedback', 'remarks', 'notes']);
+
+                                    return (
+                                      <View
+                                        key={String(docId ?? docIdx)}
+                                        style={{
+                                          padding: 12,
+                                          borderBottomWidth: docIdx < workflowRecords.length - 1 ? 1 : 0,
+                                          borderBottomColor: '#E2E8F0',
+                                          gap: 8,
+                                        }}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                          <AppText variant="label" color="#0F172A" style={{ fontWeight: '800', fontSize: 13 }}>
+                                            {docType}
+                                          </AppText>
+                                          <View style={{
+                                            flexDirection: 'row',
+                                            alignItems: 'center',
+                                            gap: 4,
+                                            paddingHorizontal: 8,
+                                            paddingVertical: 2,
+                                            borderRadius: 999,
+                                            borderWidth: 1,
+                                            borderColor: isAccepted ? '#BBF7D0' : isRejected ? '#FECACA' : '#FDE68A',
+                                            backgroundColor: isAccepted ? '#F0FDF4' : isRejected ? '#FEF2F2' : '#FFFBEB',
+                                          }}>
+                                            <Icon
+                                              name={isAccepted ? 'checkCircle' : isRejected ? 'alert' : 'clock'}
+                                              size={11}
+                                              color={isAccepted ? '#15803D' : isRejected ? '#B91C1C' : '#B45309'}
+                                            />
+                                            <AppText
+                                              variant="caption"
+                                              color={isAccepted ? '#15803D' : isRejected ? '#B91C1C' : '#B45309'}
+                                              style={{ fontSize: 10, fontWeight: '700' }}>
+                                              {isAccepted ? 'VERIFIED' : docStatus.replace(/_/g, ' ')}
+                                            </AppText>
+                                          </View>
+                                        </View>
+
+                                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                                          {fileName} · Uploaded
+                                        </AppText>
+
+                                        {reviewNote ? (
+                                          <AppText variant="caption" color="#475569" style={{ fontStyle: 'italic' }}>
+                                            Notes: &ldquo;{reviewNote}&rdquo;
+                                          </AppText>
+                                        ) : null}
+
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+                                          <Pressable
+                                            disabled={reviewSaving || isAccepted}
+                                            onPress={() => reviewWorkflowRecord(getRecordId(record), doc, 'ACCEPTED')}
+                                            style={{
+                                              flexDirection: 'row',
+                                              alignItems: 'center',
+                                              gap: 4,
+                                              paddingHorizontal: 10,
+                                              paddingVertical: 6,
+                                              borderRadius: 8,
+                                              borderWidth: 1,
+                                              borderColor: '#86EFAC',
+                                              backgroundColor: '#F0FDF4',
+                                              opacity: reviewSaving ? 0.6 : 1,
+                                            }}>
+                                            <Icon name="checkCircle" size={13} color="#15803D" />
+                                            <AppText variant="caption" color="#15803D" style={{ fontWeight: '700', fontSize: 12 }}>
+                                              {isAccepted ? 'Accepted' : 'Accept'}
+                                            </AppText>
+                                          </Pressable>
+
+                                          <Pressable
+                                            disabled={reviewSaving}
+                                            onPress={() => reviewWorkflowRecord(getRecordId(record), doc, 'REJECTED')}
+                                            style={{
+                                              paddingHorizontal: 10,
+                                              paddingVertical: 6,
+                                              borderRadius: 8,
+                                              borderWidth: 1,
+                                              borderColor: '#FECACA',
+                                              backgroundColor: '#FEF2F2',
+                                              opacity: reviewSaving ? 0.6 : 1,
+                                            }}>
+                                            <AppText variant="caption" color="#B91C1C" style={{ fontWeight: '700', fontSize: 12 }}>
+                                              Reject
+                                            </AppText>
+                                          </Pressable>
+
+                                          {canManageAgreements && (typeof docId === 'string' || typeof docId === 'number') ? (
+                                            <Pressable
+                                              onPress={() => {
+                                                downloadPmsAdminKycDocument(
+                                                  docId,
+                                                  getDisplayValue(doc, ['fileName', 'originalFileName']),
+                                                  getDisplayValue(doc, ['contentType', 'mimeType', 'fileType']),
+                                                )
+                                                  .then(name => Alert.alert('Document saved', `${name} was saved to your device.`))
+                                                  .catch(err => Alert.alert('Download failed', err instanceof Error ? err.message : 'Unable to download.'));
+                                              }}
+                                              style={{
+                                                paddingHorizontal: 10,
+                                                paddingVertical: 6,
+                                                borderRadius: 8,
+                                                borderWidth: 1,
+                                                borderColor: '#CBD5E1',
+                                                backgroundColor: '#FFFFFF',
+                                              }}
+                                              accessibilityRole="button"
+                                              accessibilityLabel="Download document">
+                                              <Icon name="externalLink" size={14} color="#475569" />
+                                            </Pressable>
+                                          ) : null}
+                                        </View>
+                                      </View>
+                                    );
+                                  })
+                                )}
+                              </View>
+
+                              {/* Request History Errors / Entries */}
+                              {kycRequestsError ? (
+                                <AppText color={colors.error} style={styles.operationError}>{kycRequestsError}</AppText>
+                              ) : null}
+
+                              {/* Footer Actions */}
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
+                                {isAdmin ? (
+                                  <Pressable
+                                    onPress={() => openKycUpload(record)}
+                                    style={{
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      paddingHorizontal: 12,
+                                      paddingVertical: 8,
+                                      borderRadius: 8,
+                                      borderWidth: 1,
+                                      borderColor: '#DDD6FE',
+                                      backgroundColor: '#FAF5FF',
+                                    }}>
+                                    <Icon name="plusCircle" size={14} color="#7C3AED" />
+                                    <AppText variant="caption" color="#7C3AED" style={{ fontWeight: '700' }}>
+                                      Upload KYC Doc
+                                    </AppText>
+                                  </Pressable>
+                                ) : <View />}
+
+                                <Button
+                                  label="Close"
+                                  variant="outline"
+                                  fullWidth={false}
+                                  onPress={() => {
+                                    setExpandedWorkflowId(null);
+                                    setWorkflowRecords([]);
+                                    setWorkflowSummary(null);
+                                  }}
+                                />
+                              </View>
+                            </ScrollView>
+                          </View>
                         </View>
-                      ) : (
-                        <AppText variant="caption" color={colors.muted}>
-                          Agreements require accepted IDENTITY and ADDRESS_PROOF documents. Review authentic submissions; do not bypass verification.
-                        </AppText>
-                      )}
-                      <AppText variant="caption" color={colors.muted}>
-                        KYC files contain sensitive personal information. Download only for an authorized review.
-                      </AppText>
-                      {kycRequestsError ? (
-                        <AppText color={colors.error} style={styles.operationError}>{kycRequestsError}</AppText>
-                      ) : null}
-                      {kycRequestsCaseId === String(getRecordId(record)) && !kycRequestsLoading &&
-                        !kycRequestsError && kycRequestsForCase.length === 0 ? (
-                        <AppText variant="caption" color={colors.muted}>No KYC requests found for this case.</AppText>
-                      ) : null}
-                      {kycRequestsCaseId === String(getRecordId(record)) && kycRequestsForCase.map((request, requestIndex) => (
-                        <View key={String(getRecordId(request) ?? requestIndex)} style={styles.workflowRecord}>
-                          <AppText variant="label">{getRecordTitle(request)}</AppText>
-                          <AppText variant="caption" color={colors.muted}>
-                            {[
-                              Array.isArray(request.documentTypes)
-                                ? request.documentTypes.map(String).join(', ')
-                                : getDisplayValue(request, ['documentTypes', 'requestedDocumentTypes']),
-                              getDisplayValue(request, ['message', 'instructions']),
-                              getDisplayValue(request, ['status', 'createdAt', 'requestedAt']),
-                            ].filter(Boolean).join(' · ') || 'Request details were not returned by the server.'}
-                          </AppText>
-                        </View>
-                      ))}
-                    </>
-                  ) : null}
+                      </Modal>
+                    );
+                  })() : null}
                   {module.name === 'AdminKyc' && workflowSummary ? (
                     <AppText variant="caption" color={colors.muted}>
                       KYC status: {getDisplayValue(workflowSummary, ['status', 'kycStatus', 'completionStatus']) ?? 'Status not provided'}
@@ -10762,449 +11957,516 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                           <AppText variant="caption" color={colors.muted}>Agreement Status:</AppText>
                           <AppText variant="caption" color={agreementStatus === 'ACKNOWLEDGED' ? '#940106' : '#B97017'} style={{ fontWeight: '700' }}>
-                          {agreementStatus}
-                        </AppText>
+                            {agreementStatus}
+                          </AppText>
+                        </View>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <AppText variant="caption" color={colors.muted}>Payment Status:</AppText>
+                          <AppText variant="caption" color={paymentStatus === 'PAID / READY' ? '#940106' : '#C2410C'} style={{ fontWeight: '700' }}>
+                            {paymentStatus}
+                          </AppText>
+                        </View>
                       </View>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <AppText variant="caption" color={colors.muted}>Payment Status:</AppText>
-                        <AppText variant="caption" color={paymentStatus === 'PAID / READY' ? '#940106' : '#C2410C'} style={{ fontWeight: '700' }}>
-                          {paymentStatus}
-                        </AppText>
-                      </View>
-                    </View>
 
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-                      <Button
-                        label="Open Tracker"
-                        variant="primary"
-                        fullWidth={false}
-                        style={{ backgroundColor: '#7F1D1D', borderColor: '#7F1D1D', flex: 1 }}
-                        onPress={() => {
-                          setDetailRecord(null);
-                          setTrackerCaseRecord(caseRecord);
-                        }}
-                      />
-                      {stage === 'TENANT_APPLICATION' ? (
-                        <Button
-                          label="Review App →"
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => {
-                            setDetailRecord(null);
-                            navigation.navigate('AdminApplications' as any);
-                          }}
-                        />
-                      ) : stage === 'KYC' ? (
-                        <Button
-                          label="Review KYC →"
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => {
-                            setDetailRecord(null);
-                            navigation.navigate('AdminKyc' as any);
-                          }}
-                        />
-                      ) : stage === 'AGREEMENT' ? (
-                        <Button
-                          label="Agreements →"
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => {
-                            setDetailRecord(null);
-                            navigation.navigate('AdminAgreements' as any);
-                          }}
-                        />
-                      ) : stage === 'PAYMENT' ? (
-                        <Button
-                          label="Payment →"
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => {
-                            setDetailRecord(null);
-                            openPaymentDialog(caseRecord, 'details');
-                          }}
-                        />
-                      ) : stage === 'MOVE_IN' ? (
-                        <Button
-                          label="Move-In →"
-                          variant="outline"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => {
-                            setDetailRecord(null);
-                            navigation.navigate('AdminMoveIn' as any);
-                          }}
-                        />
-                      ) : null}
-                      <Button
-                        label="Close"
-                        variant="outline"
-                        fullWidth={false}
-                        style={{ minWidth: 70 }}
-                        onPress={() => setDetailRecord(null)}
-                      />
-                    </View>
-                  </View>
-                );
-              })() : (
-                <AppText variant="h2" style={styles.modalTitle}>
-                  {detailRecord
-                    ? isEnquiryModule ? getEnquiryCustomer(detailRecord) : getRecordTitle(detailRecord)
-                    : 'Record details'}
-                </AppText>
-              )}
-              {detailLoading && module?.name !== 'AdminApplications' && module?.name !== 'AdminTenants'
-                ? <LoadingView label="Loading details…" />
-                : null}
-              {detailError && module?.name !== 'AdminApplications' && module?.name !== 'AdminTenants' ? (
-                <>
-                  <AppText color={colors.error}>{detailError}</AppText>
-                  <Button
-                    label="Retry"
-                    variant="outline"
-                    style={styles.createButton}
-                    onPress={() => {
-                      const record = detailRecord;
-                      if (record) {
-                        if (isEnquiryModule) openEnquiryDetails(record);
-                        else openPropertyDetails(record);
-                      }
-                    }}
-                  />
-                </>
-              ) : null}
-              {detailRecord && isEnquiryModule ? (
-                <>
-                  <View style={styles.enquiryDetailStatus}>
-                    <AppText variant="label">Enquiry status</AppText>
-                    <View style={styles.enquiryDetailStatuses}>
-                      {(['NEW', 'IN_PROGRESS', 'RESPONDED', 'CLOSED'] as const).map(status => (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
                         <Pressable
-                          key={status}
-                          accessibilityRole="button"
-                          accessibilityState={{
-                            selected: getEnquiryStatus(detailRecord) === status,
-                            disabled: enquiryStatusSaving,
+                          onPress={() => {
+                            setDetailRecord(null);
+                            setTrackerCaseRecord(caseRecord);
                           }}
-                          disabled={enquiryStatusSaving}
-                          onPress={() => updateEnquiryStatus(detailRecord, status)}
-                          style={[
-                            styles.enquiryStatusFilter,
-                            getEnquiryStatus(detailRecord) === status && styles.enquiryStatusFilterActive,
-                          ]}>
-                          <AppText
-                            variant="caption"
-                            color={getEnquiryStatus(detailRecord) === status ? colors.white : colors.body}>
-                            {status.replace('_', ' ')}
+                          style={{
+                            flex: 1,
+                            height: 42,
+                            borderRadius: 10,
+                            backgroundColor: '#7F1D1D',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingHorizontal: 14,
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel="Open Tracker">
+                          <AppText variant="label" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+                            Open Tracker
                           </AppText>
                         </Pressable>
-                      ))}
-                    </View>
-                    {enquiryStatusSaving ? <LoadingView label="Updating enquiry status…" /> : null}
-                  </View>
-                  <View style={styles.enquiryConversion}>
-                    <AppText variant="label">Convert enquiry</AppText>
-                    <View style={styles.actionButtons}>
-                      <Button
-                        label="Schedule visit"
-                        variant={enquiryConversion === 'visit' ? 'primary' : 'outline'}
-                        fullWidth={false}
-                        style={styles.actionButton}
-                        disabled={enquiryConversionSaving}
-                        onPress={() => startEnquiryConversion(detailRecord, 'visit')}
-                      />
-                      <Button
-                        label="Invite tenant"
-                        variant={enquiryConversion === 'invitation' ? 'primary' : 'outline'}
-                        fullWidth={false}
-                        style={styles.actionButton}
-                        disabled={enquiryConversionSaving}
-                        onPress={() => startEnquiryConversion(detailRecord, 'invitation')}
-                      />
-                    </View>
-                    {!enquiryConversion && (!getDisplayValue(detailRecord, ['propertyId']) ||
-                      !getEnquiryPropertyType(detailRecord)) ? (
-                      <AppText variant="caption" color={colors.muted}>
-                        Select "Schedule visit" or "Invite tenant" and specify the Property ID to convert this enquiry.
-                      </AppText>
-                    ) : null}
-                    {enquiryConversion ? (
-                      <View style={styles.enquiryConversionForm}>
-                        <View style={{ marginBottom: spacing.xs }}>
-                          <AppText variant="caption" color={colors.body} style={{ marginBottom: 4, fontWeight: '600' }}>
-                            Target Property Type *
-                          </AppText>
-                          <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xs }}>
-                            {(['RENT', 'LEASE'] as const).map(type => (
-                              <Pressable
-                                key={type}
-                                accessibilityRole="button"
-                                accessibilityState={{ selected: enquiryConversionPropertyType === type }}
-                                onPress={() => setEnquiryConversionPropertyType(type)}
-                                style={[
-                                  styles.enquiryStatusFilter,
-                                  enquiryConversionPropertyType === type && styles.enquiryStatusFilterActive,
-                                ]}>
-                                <AppText
-                                  variant="caption"
-                                  color={enquiryConversionPropertyType === type ? colors.white : colors.body}>
-                                  {type}
-                                </AppText>
-                              </Pressable>
-                            ))}
-                          </View>
-                        </View>
-                        <TextField
-                          label="Property ID *"
-                          value={enquiryConversionPropertyId}
-                          onChangeText={setEnquiryConversionPropertyId}
-                          placeholder="e.g. 10053 or 30031"
-                          keyboardType="numeric"
-                          required
-                        />
-                        {enquiryConversion === 'visit' ? (
-                          <>
-                            <TextField
-                              label="Visit date (YYYY-MM-DD)"
-                              value={enquiryVisitDate}
-                              onChangeText={setEnquiryVisitDate}
-                              placeholder="2026-12-01"
-                            />
-                            <TextField
-                              label="Preferred time"
-                              value={enquiryVisitTime}
-                              onChangeText={setEnquiryVisitTime}
-                              placeholder="10:00-11:00"
-                            />
-                            <TextField
-                              label="Staff notes (optional)"
-                              value={enquiryVisitNotes}
-                              onChangeText={setEnquiryVisitNotes}
-                              multiline
-                            />
-                          </>
-                        ) : (
-                          <>
-                            <TextField
-                              label="Customer name"
-                              value={enquiryInviteName}
-                              onChangeText={setEnquiryInviteName}
-                              autoCapitalize="words"
-                              required
-                            />
-                            <TextField
-                              label="Customer email"
-                              value={enquiryInviteEmail}
-                              onChangeText={setEnquiryInviteEmail}
-                              keyboardType="email-address"
-                              autoCapitalize="none"
-                              required
-                            />
-                            <TextField
-                              label="Customer mobile (optional)"
-                              value={enquiryInviteMobile}
-                              onChangeText={setEnquiryInviteMobile}
-                              keyboardType="phone-pad"
-                            />
-                          </>
-                        )}
+                        {stage === 'TENANT_APPLICATION' ? (
+                          <Pressable
+                            onPress={() => {
+                              const cid = getRecordId(caseRecord);
+                              setDetailRecord(null);
+                              navigation.navigate('AdminApplications' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 42,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: '#0F172A',
+                              backgroundColor: '#FFFFFF',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              paddingHorizontal: 14,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Review Application">
+                            <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', fontSize: 13 }}>
+                              Review App →
+                            </AppText>
+                          </Pressable>
+                        ) : stage === 'KYC' ? (
+                          <Pressable
+                            onPress={() => {
+                              const cid = getRecordId(caseRecord);
+                              setDetailRecord(null);
+                              navigation.navigate('AdminKyc' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 42,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: '#0F172A',
+                              backgroundColor: '#FFFFFF',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              paddingHorizontal: 14,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Review KYC">
+                            <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', fontSize: 13 }}>
+                              Review KYC →
+                            </AppText>
+                          </Pressable>
+                        ) : stage === 'AGREEMENT' ? (
+                          <Pressable
+                            onPress={() => {
+                              const cid = getRecordId(caseRecord);
+                              setDetailRecord(null);
+                              navigation.navigate('AdminAgreements' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 42,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: '#0F172A',
+                              backgroundColor: '#FFFFFF',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              paddingHorizontal: 14,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Agreements">
+                            <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', fontSize: 13 }}>
+                              Agreements →
+                            </AppText>
+                          </Pressable>
+                        ) : stage === 'PAYMENT' ? (
+                          <Pressable
+                            onPress={() => {
+                              setDetailRecord(null);
+                              openPaymentDialog(caseRecord, 'details');
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 42,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: '#0F172A',
+                              backgroundColor: '#FFFFFF',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              paddingHorizontal: 14,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Payment">
+                            <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', fontSize: 13 }}>
+                              Payment →
+                            </AppText>
+                          </Pressable>
+                        ) : stage === 'MOVE_IN' ? (
+                          <Pressable
+                            onPress={() => {
+                              const cid = getRecordId(caseRecord);
+                              setDetailRecord(null);
+                              navigation.navigate('AdminMoveIn' as any, cid !== undefined ? { highlightCaseId: String(cid) } : undefined);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 42,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: '#0F172A',
+                              backgroundColor: '#FFFFFF',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              paddingHorizontal: 14,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Move-In">
+                            <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', fontSize: 13 }}>
+                              Move-In →
+                            </AppText>
+                          </Pressable>
+                        ) : null}
                       </View>
-                    ) : null}
-                    {enquiryConversion ? (
+                    </View>
+                  );
+                })() : (
+                  <AppText variant="h2" style={styles.modalTitle}>
+                    {detailRecord
+                      ? isEnquiryModule ? getEnquiryCustomer(detailRecord) : getRecordTitle(detailRecord)
+                      : 'Record details'}
+                  </AppText>
+                )}
+                {detailLoading && module?.name !== 'AdminApplications' && module?.name !== 'AdminTenants'
+                  ? <LoadingView label="Loading details…" />
+                  : null}
+                {detailError && module?.name !== 'AdminApplications' && module?.name !== 'AdminTenants' ? (
+                  <>
+                    <AppText color={colors.error}>{detailError}</AppText>
+                    <Button
+                      label="Retry"
+                      variant="outline"
+                      style={styles.createButton}
+                      onPress={() => {
+                        const record = detailRecord;
+                        if (record) {
+                          if (isEnquiryModule) openEnquiryDetails(record);
+                          else openPropertyDetails(record);
+                        }
+                      }}
+                    />
+                  </>
+                ) : null}
+                {detailRecord && isEnquiryModule ? (
+                  <>
+                    <View style={styles.enquiryDetailStatus}>
+                      <AppText variant="label">Enquiry status</AppText>
+                      <View style={styles.enquiryDetailStatuses}>
+                        {(['NEW', 'IN_PROGRESS', 'RESPONDED', 'CLOSED'] as const).map(status => (
+                          <Pressable
+                            key={status}
+                            accessibilityRole="button"
+                            accessibilityState={{
+                              selected: getEnquiryStatus(detailRecord) === status,
+                              disabled: enquiryStatusSaving,
+                            }}
+                            disabled={enquiryStatusSaving}
+                            onPress={() => updateEnquiryStatus(detailRecord, status)}
+                            style={[
+                              styles.enquiryStatusFilter,
+                              getEnquiryStatus(detailRecord) === status && styles.enquiryStatusFilterActive,
+                            ]}>
+                            <AppText
+                              variant="caption"
+                              color={getEnquiryStatus(detailRecord) === status ? colors.white : colors.body}>
+                              {status.replace('_', ' ')}
+                            </AppText>
+                          </Pressable>
+                        ))}
+                      </View>
+                      {enquiryStatusSaving ? <LoadingView label="Updating enquiry status…" /> : null}
+                    </View>
+                    <View style={styles.enquiryConversion}>
+                      <AppText variant="label">Convert enquiry</AppText>
                       <View style={styles.actionButtons}>
                         <Button
-                          label={enquiryConversionSaving ? 'Submitting…' : 'Confirm conversion'}
-                          onPress={() => convertEnquiry(detailRecord)}
-                          disabled={enquiryConversionSaving}
+                          label="Schedule visit"
+                          variant={enquiryConversion === 'visit' ? 'primary' : 'outline'}
                           fullWidth={false}
                           style={styles.actionButton}
+                          disabled={enquiryConversionSaving}
+                          onPress={() => startEnquiryConversion(detailRecord, 'visit')}
                         />
                         <Button
-                          label="Cancel"
-                          variant="outline"
-                          onPress={() => setEnquiryConversion(null)}
-                          disabled={enquiryConversionSaving}
+                          label="Invite tenant"
+                          variant={enquiryConversion === 'invitation' ? 'primary' : 'outline'}
                           fullWidth={false}
                           style={styles.actionButton}
+                          disabled={enquiryConversionSaving}
+                          onPress={() => startEnquiryConversion(detailRecord, 'invitation')}
                         />
                       </View>
-                    ) : null}
-                    {enquiryConversionSaving ? <LoadingView label="Submitting conversion…" /> : null}
-                  </View>
-                </>
-              ) : null}
-              {detailRecord && module?.name !== 'AdminApplications' && module?.name !== 'AdminTenants' &&
-                (isEnquiryModule || (!detailLoading && !detailError)) ? (
-                <>
-                  {isEnquiryModule ? (
-                    <>
-                      {getEnquiryDetailSections(detailRecord, module.purpose)
-                        .map(([sectionTitle, rows]) => (
-                          <View key={sectionTitle} style={styles.enquiryDetailSection}>
-                            <AppText variant="label" style={styles.enquiryDetailSectionTitle}>
-                              {sectionTitle}
+                      {!enquiryConversion && (!getDisplayValue(detailRecord, ['propertyId']) ||
+                        !getEnquiryPropertyType(detailRecord)) ? (
+                        <AppText variant="caption" color={colors.muted}>
+                          Select "Schedule visit" or "Invite tenant" and specify the Property ID to convert this enquiry.
+                        </AppText>
+                      ) : null}
+                      {enquiryConversion ? (
+                        <View style={styles.enquiryConversionForm}>
+                          <View style={{ marginBottom: spacing.xs }}>
+                            <AppText variant="caption" color={colors.body} style={{ marginBottom: 4, fontWeight: '600' }}>
+                              Target Property Type *
                             </AppText>
-                            {rows.map(([label, value]) => (
-                              <View key={`${sectionTitle}-${label}`} style={styles.detailRow}>
-                                <AppText variant="caption" color={colors.muted} style={styles.detailLabel}>
-                                  {label}
-                                </AppText>
-                                <AppText variant="label" style={styles.detailValue}>{value}</AppText>
-                              </View>
-                            ))}
+                            <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xs }}>
+                              {(['RENT', 'LEASE'] as const).map(type => (
+                                <Pressable
+                                  key={type}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: enquiryConversionPropertyType === type }}
+                                  onPress={() => setEnquiryConversionPropertyType(type)}
+                                  style={[
+                                    styles.enquiryStatusFilter,
+                                    enquiryConversionPropertyType === type && styles.enquiryStatusFilterActive,
+                                  ]}>
+                                  <AppText
+                                    variant="caption"
+                                    color={enquiryConversionPropertyType === type ? colors.white : colors.body}>
+                                    {type}
+                                  </AppText>
+                                </Pressable>
+                              ))}
+                            </View>
                           </View>
-                        ))}
-                      <View style={styles.enquiryMessageDetail}>
-                        <AppText variant="label" style={styles.enquiryDetailSectionTitle}>
-                          Customer message
-                        </AppText>
-                        <AppText variant="body" color={colors.ink}>
-                          {getEnquiryMessage(detailRecord)}
-                        </AppText>
-                      </View>
-                    </>
-                  ) : null}
-                  {!isEnquiryModule ? (() => {
-                    const media = getPropertyMedia(detailRecord);
-                    const cover = getCoverImageMedia(media);
-                    const isRentalOrLease = module?.name === 'AdminRent' || module?.name === 'AdminLease';
-                    const displayMedia = cover
-                      ? [cover, ...media
-                        .filter(item => item !== cover)
-                        .sort((left, right) =>
-                          (Number(left.displayOrder) || 0) - (Number(right.displayOrder) || 0),
-                        )]
-                      : media;
-                    const coverUrl = cover
-                      ? resolveMediaUrl(
-                        cover.mediaUrl ?? cover.fileUrl ?? cover.url ?? cover.path ?? cover.filePath ?? cover.fileName,
-                        {
-                        stripApiFromUploads: module?.apiModule === 'properties',
-                        },
-                      )
-                      : '';
-                    if (isRentalOrLease) {
-                      const carouselWidth = Math.max(1, windowWidth - spacing.lg * 4);
-                      const selectDetailMedia = (index: number) => {
-                        setDetailMediaIndex(index);
-                        detailMediaCarouselRef.current?.scrollTo({
-                          x: carouselWidth * index,
-                          animated: true,
-                        });
-                      };
-                      return (
-                        <View style={styles.detailMediaSection}>
-                          <AppText variant="h3" color={pmsAdminColors.primary} style={styles.detailMediaHeading}>
-                            Property photos &amp; videos
-                          </AppText>
-                          {typeof detailRecord.mediaLoadError === 'string' ? (
-                            <AppText variant="body" color={colors.error}>
-                              Media could not be loaded: {detailRecord.mediaLoadError}
-                            </AppText>
-                          ) : null}
-                          {displayMedia.length && !detailRecord.mediaLoadError ? (
+                          <TextField
+                            label="Property ID *"
+                            value={enquiryConversionPropertyId}
+                            onChangeText={setEnquiryConversionPropertyId}
+                            placeholder="e.g. 10053 or 30031"
+                            keyboardType="numeric"
+                            required
+                          />
+                          {enquiryConversion === 'visit' ? (
                             <>
-                              <ScrollView
-                                ref={detailMediaCarouselRef}
-                                horizontal
-                                pagingEnabled
-                                nestedScrollEnabled
-                                showsHorizontalScrollIndicator={false}
-                                onMomentumScrollEnd={event => {
-                                  const index = Math.round(
-                                    event.nativeEvent.contentOffset.x / carouselWidth,
-                                  );
-                                  setDetailMediaIndex(Math.max(0, Math.min(index, displayMedia.length - 1)));
-                                }}>
-                                {displayMedia.map((mediaItem, index) => {
-                                  const mediaUrl = resolveMediaUrl(
-                                    mediaItem.mediaUrl ?? mediaItem.fileUrl ?? mediaItem.url ??
+                              <TextField
+                                label="Visit date (YYYY-MM-DD)"
+                                value={enquiryVisitDate}
+                                onChangeText={setEnquiryVisitDate}
+                                placeholder="2026-12-01"
+                              />
+                              <TextField
+                                label="Preferred time"
+                                value={enquiryVisitTime}
+                                onChangeText={setEnquiryVisitTime}
+                                placeholder="10:00-11:00"
+                              />
+                              <TextField
+                                label="Staff notes (optional)"
+                                value={enquiryVisitNotes}
+                                onChangeText={setEnquiryVisitNotes}
+                                multiline
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <TextField
+                                label="Customer name"
+                                value={enquiryInviteName}
+                                onChangeText={setEnquiryInviteName}
+                                autoCapitalize="words"
+                                required
+                              />
+                              <TextField
+                                label="Customer email"
+                                value={enquiryInviteEmail}
+                                onChangeText={setEnquiryInviteEmail}
+                                keyboardType="email-address"
+                                autoCapitalize="none"
+                                required
+                              />
+                              <TextField
+                                label="Customer mobile (optional)"
+                                value={enquiryInviteMobile}
+                                onChangeText={setEnquiryInviteMobile}
+                                keyboardType="phone-pad"
+                              />
+                            </>
+                          )}
+                        </View>
+                      ) : null}
+                      {enquiryConversion ? (
+                        <View style={styles.actionButtons}>
+                          <Button
+                            label={enquiryConversionSaving ? 'Submitting…' : 'Confirm conversion'}
+                            onPress={() => convertEnquiry(detailRecord)}
+                            disabled={enquiryConversionSaving}
+                            fullWidth={false}
+                            style={styles.actionButton}
+                          />
+                          <Button
+                            label="Cancel"
+                            variant="outline"
+                            onPress={() => setEnquiryConversion(null)}
+                            disabled={enquiryConversionSaving}
+                            fullWidth={false}
+                            style={styles.actionButton}
+                          />
+                        </View>
+                      ) : null}
+                      {enquiryConversionSaving ? <LoadingView label="Submitting conversion…" /> : null}
+                    </View>
+                  </>
+                ) : null}
+                {detailRecord && module?.name !== 'AdminApplications' && module?.name !== 'AdminTenants' &&
+                  (isEnquiryModule || (!detailLoading && !detailError)) ? (
+                  <>
+                    {isEnquiryModule ? (
+                      <>
+                        {getEnquiryDetailSections(detailRecord, module.purpose)
+                          .map(([sectionTitle, rows]) => (
+                            <View key={sectionTitle} style={styles.enquiryDetailSection}>
+                              <AppText variant="label" style={styles.enquiryDetailSectionTitle}>
+                                {sectionTitle}
+                              </AppText>
+                              {rows.map(([label, value]) => (
+                                <View key={`${sectionTitle}-${label}`} style={styles.detailRow}>
+                                  <AppText variant="caption" color={colors.muted} style={styles.detailLabel}>
+                                    {label}
+                                  </AppText>
+                                  <AppText variant="label" style={styles.detailValue}>{value}</AppText>
+                                </View>
+                              ))}
+                            </View>
+                          ))}
+                        <View style={styles.enquiryMessageDetail}>
+                          <AppText variant="label" style={styles.enquiryDetailSectionTitle}>
+                            Customer message
+                          </AppText>
+                          <AppText variant="body" color={colors.ink}>
+                            {getEnquiryMessage(detailRecord)}
+                          </AppText>
+                        </View>
+                      </>
+                    ) : null}
+                    {!isEnquiryModule ? (() => {
+                      const media = getPropertyMedia(detailRecord);
+                      const cover = getCoverImageMedia(media);
+                      const isRentalOrLease = module?.name === 'AdminRent' || module?.name === 'AdminLease';
+                      const displayMedia = cover
+                        ? [cover, ...media
+                          .filter(item => item !== cover)
+                          .sort((left, right) =>
+                            (Number(left.displayOrder) || 0) - (Number(right.displayOrder) || 0),
+                          )]
+                        : media;
+                      const coverUrl = cover
+                        ? resolveMediaUrl(
+                          cover.mediaUrl ?? cover.fileUrl ?? cover.url ?? cover.path ?? cover.filePath ?? cover.fileName,
+                          {
+                            stripApiFromUploads: module?.apiModule === 'properties',
+                          },
+                        )
+                        : '';
+                      if (isRentalOrLease) {
+                        const carouselWidth = Math.max(1, windowWidth - spacing.lg * 4);
+                        const selectDetailMedia = (index: number) => {
+                          setDetailMediaIndex(index);
+                          detailMediaCarouselRef.current?.scrollTo({
+                            x: carouselWidth * index,
+                            animated: true,
+                          });
+                        };
+                        return (
+                          <View style={styles.detailMediaSection}>
+                            <AppText variant="h3" color={pmsAdminColors.primary} style={styles.detailMediaHeading}>
+                              Property photos &amp; videos
+                            </AppText>
+                            {typeof detailRecord.mediaLoadError === 'string' ? (
+                              <AppText variant="body" color={colors.error}>
+                                Media could not be loaded: {detailRecord.mediaLoadError}
+                              </AppText>
+                            ) : null}
+                            {displayMedia.length && !detailRecord.mediaLoadError ? (
+                              <>
+                                <ScrollView
+                                  ref={detailMediaCarouselRef}
+                                  horizontal
+                                  pagingEnabled
+                                  nestedScrollEnabled
+                                  showsHorizontalScrollIndicator={false}
+                                  onMomentumScrollEnd={event => {
+                                    const index = Math.round(
+                                      event.nativeEvent.contentOffset.x / carouselWidth,
+                                    );
+                                    setDetailMediaIndex(Math.max(0, Math.min(index, displayMedia.length - 1)));
+                                  }}>
+                                  {displayMedia.map((mediaItem, index) => {
+                                    const mediaUrl = resolveMediaUrl(
+                                      mediaItem.mediaUrl ?? mediaItem.fileUrl ?? mediaItem.url ??
                                       mediaItem.path ?? mediaItem.filePath ?? mediaItem.fileName,
-                                  );
-                                  const mediaKey = String(mediaItem.id ?? mediaItem.mediaId ?? index);
-                                  return (
-                                    <View key={mediaKey} style={{ width: carouselWidth }}>
-                                      {mediaUrl ? (
-                                        <PropertyMediaSlide
-                                          uri={mediaUrl}
-                                          isVideo={isVideoMedia(mediaItem)}
-                                          style={styles.detailMediaPreview}
-                                          aspectRatio={16 / 10}
-                                          isActive={detailMediaIndex === index}
-                                        />
-                                      ) : (
-                                        <View style={[styles.detailMediaPreview, styles.detailMediaUnavailable]}>
-                                          <AppText variant="caption" color={colors.white}>
-                                            {isVideoMedia(mediaItem) ? 'Video URL is missing.' : 'Photo URL is missing.'}
-                                          </AppText>
-                                        </View>
-                                      )}
-                                    </View>
-                                  );
-                                })}
-                              </ScrollView>
-                              <View style={styles.detailMediaBannerFooter}>
-                                <AppText variant="caption" color={colors.muted}>
-                                  {displayMedia[detailMediaIndex] && isVideoMedia(displayMedia[detailMediaIndex])
-                                    ? 'VIDEO'
-                                    : 'PHOTO'}
-                                </AppText>
-                                <AppText variant="caption" color={colors.muted}>
-                                  {detailMediaIndex + 1} / {displayMedia.length}
-                                </AppText>
-                              </View>
-                              <ScrollView
-                                horizontal
-                                showsHorizontalScrollIndicator={false}
-                                contentContainerStyle={styles.detailMediaThumbnails}>
-                                {displayMedia.map((mediaItem, index) => {
-                                  const mediaUrl = resolveMediaUrl(
-                                    mediaItem.mediaUrl ?? mediaItem.fileUrl ?? mediaItem.url ??
+                                    );
+                                    const mediaKey = String(mediaItem.id ?? mediaItem.mediaId ?? index);
+                                    return (
+                                      <View key={mediaKey} style={{ width: carouselWidth }}>
+                                        {mediaUrl ? (
+                                          <PropertyMediaSlide
+                                            uri={mediaUrl}
+                                            isVideo={isVideoMedia(mediaItem)}
+                                            style={styles.detailMediaPreview}
+                                            aspectRatio={16 / 10}
+                                            isActive={detailMediaIndex === index}
+                                          />
+                                        ) : (
+                                          <View style={[styles.detailMediaPreview, styles.detailMediaUnavailable]}>
+                                            <AppText variant="caption" color={colors.white}>
+                                              {isVideoMedia(mediaItem) ? 'Video URL is missing.' : 'Photo URL is missing.'}
+                                            </AppText>
+                                          </View>
+                                        )}
+                                      </View>
+                                    );
+                                  })}
+                                </ScrollView>
+                                <View style={styles.detailMediaBannerFooter}>
+                                  <AppText variant="caption" color={colors.muted}>
+                                    {displayMedia[detailMediaIndex] && isVideoMedia(displayMedia[detailMediaIndex])
+                                      ? 'VIDEO'
+                                      : 'PHOTO'}
+                                  </AppText>
+                                  <AppText variant="caption" color={colors.muted}>
+                                    {detailMediaIndex + 1} / {displayMedia.length}
+                                  </AppText>
+                                </View>
+                                <ScrollView
+                                  horizontal
+                                  showsHorizontalScrollIndicator={false}
+                                  contentContainerStyle={styles.detailMediaThumbnails}>
+                                  {displayMedia.map((mediaItem, index) => {
+                                    const mediaUrl = resolveMediaUrl(
+                                      mediaItem.mediaUrl ?? mediaItem.fileUrl ?? mediaItem.url ??
                                       mediaItem.path ?? mediaItem.filePath ?? mediaItem.fileName,
-                                  );
-                                  const isVideo = isVideoMedia(mediaItem);
-                                  return (
-                                    <Pressable
-                                      key={String(mediaItem.id ?? mediaItem.mediaId ?? index)}
-                                      accessibilityRole="button"
-                                      accessibilityLabel={`Show ${isVideo ? 'video' : 'photo'} ${index + 1}`}
-                                      accessibilityState={{ selected: detailMediaIndex === index }}
-                                      onPress={() => selectDetailMedia(index)}
-                                      style={[
-                                        styles.detailMediaThumbnail,
-                                        detailMediaIndex === index && styles.detailMediaThumbnailSelected,
-                                      ]}>
-                                      {isVideo ? (
-                                        <View style={styles.detailVideoThumbnail}>
-                                          <Icon name="video" size={20} color={colors.white} />
-                                        </View>
-                                      ) : mediaUrl ? (
-                                        <PropertyMediaSlide
-                                          uri={mediaUrl}
-                                          isVideo={false}
-                                          style={styles.detailMediaThumbnailImage}
-                                          aspectRatio={1}
-                                          isActive={false}
-                                        />
-                                      ) : (
-                                        <View style={styles.detailVideoThumbnail}>
-                                          <Icon name="image" size={20} color={colors.white} />
-                                        </View>
-                                      )}
-                                    </Pressable>
-                                  );
-                                })}
-                              </ScrollView>
-                              <View style={styles.actionButtons}>
-                                {(() => {
-                                  const selectedMedia = displayMedia[detailMediaIndex];
-                                  const selectedMediaId = selectedMedia?.id ?? selectedMedia?.mediaId;
-                                  return selectedMedia &&
-                                    (typeof selectedMediaId === 'string' || typeof selectedMediaId === 'number') ? (
+                                    );
+                                    const isVideo = isVideoMedia(mediaItem);
+                                    return (
+                                      <Pressable
+                                        key={String(mediaItem.id ?? mediaItem.mediaId ?? index)}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Show ${isVideo ? 'video' : 'photo'} ${index + 1}`}
+                                        accessibilityState={{ selected: detailMediaIndex === index }}
+                                        onPress={() => selectDetailMedia(index)}
+                                        style={[
+                                          styles.detailMediaThumbnail,
+                                          detailMediaIndex === index && styles.detailMediaThumbnailSelected,
+                                        ]}>
+                                        {isVideo ? (
+                                          <View style={styles.detailVideoThumbnail}>
+                                            <Icon name="video" size={20} color={colors.white} />
+                                          </View>
+                                        ) : mediaUrl ? (
+                                          <PropertyMediaSlide
+                                            uri={mediaUrl}
+                                            isVideo={false}
+                                            style={styles.detailMediaThumbnailImage}
+                                            aspectRatio={1}
+                                            isActive={false}
+                                          />
+                                        ) : (
+                                          <View style={styles.detailVideoThumbnail}>
+                                            <Icon name="image" size={20} color={colors.white} />
+                                          </View>
+                                        )}
+                                      </Pressable>
+                                    );
+                                  })}
+                                </ScrollView>
+                                <View style={styles.actionButtons}>
+                                  {(() => {
+                                    const selectedMedia = displayMedia[detailMediaIndex];
+                                    const selectedMediaId = selectedMedia?.id ?? selectedMedia?.mediaId;
+                                    return selectedMedia &&
+                                      (typeof selectedMediaId === 'string' || typeof selectedMediaId === 'number') ? (
                                       <Button
                                         label={mediaActionId === String(selectedMediaId) ? 'Deleting…' : 'Delete selected media'}
                                         variant="outline"
@@ -11214,195 +12476,195 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                                         style={styles.actionButton}
                                       />
                                     ) : null;
-                                })()}
-                              </View>
-                            </>
-                          ) : null}
-                          <Button
-                            label={mediaUploadingId === String(getRecordId(detailRecord))
-                              ? 'Uploading…'
-                              : 'Upload photo or video'}
-                            onPress={uploadDetailPropertyMedia}
-                            disabled={mediaUploadingId !== null || mediaActionId !== null || detailLoading}
-                            fullWidth={false}
-                            style={styles.actionButton}
-                          />
-                          {!displayMedia.length && !detailRecord.mediaLoadError ? (
-                            <AppText variant="body" color={colors.muted}>
-                              No property photos or videos have been uploaded.
-                            </AppText>
-                          ) : null}
-                        </View>
-                      );
-                    }
-                    return coverUrl ? (
-                      <View style={styles.detailCover}>
-                        <PropertyMediaSlide
-                          uri={coverUrl}
-                          isVideo={isVideoMedia(cover)}
-                          style={styles.detailImage}
-                          aspectRatio={16 / 9}
-                        />
-                      </View>
-                    ) : null;
-                  })() : null}
-                  {module?.name === 'AdminProperties' ? (
-                    <View style={styles.detailMediaSection}>
-                      <AppText variant="h3" color={pmsAdminColors.primary} style={styles.detailMediaHeading}>
-                        Property photos &amp; videos
-                      </AppText>
-                      <Button
-                        label={mediaUploadingId === String(getRecordId(detailRecord))
-                          ? 'Uploading…'
-                          : 'Add photo or video'}
-                        onPress={uploadDetailPropertyMedia}
-                        disabled={mediaUploadingId !== null || mediaActionId !== null || detailLoading}
-                        fullWidth={false}
-                      />
-                    </View>
-                  ) : null}
-                  {!isEnquiryModule ? getPropertyDetails(detailRecord).map(([label, value]) => (
-                    <View key={label} style={styles.detailRow}>
-                      <AppText variant="caption" color={colors.muted} style={styles.detailLabel}>
-                        {label}
-                      </AppText>
-                      <AppText variant="label" style={styles.detailValue}>{value}</AppText>
-                    </View>
-                  )) : null}
-                  {!isEnquiryModule && module?.name !== 'AdminRent' && module?.name !== 'AdminLease' &&
-                    getPropertyMedia(detailRecord).length > 1 ? (
-                    <AppText variant="caption" color={colors.muted} style={styles.detailMediaCount}>
-                      {getPropertyMedia(detailRecord).length} media items
-                    </AppText>
-                  ) : null}
-                  {!isEnquiryModule && (module?.name === 'AdminProperties' || module?.name === 'AdminProjects')
-                    ? getPropertyMedia(detailRecord).map((mediaItem, index) => {
-                    const mediaId = mediaItem.id ?? mediaItem.mediaId;
-                    const mediaKey = String(mediaId ?? index);
-                    return (
-                      <View key={mediaKey} style={styles.workflowRecord}>
-                        <AppText variant="caption" color={colors.muted}>
-                          {mediaItem.isPrimary === true ? 'Primary media' : `Media ${index + 1}`}
-                        </AppText>
-                        <View style={styles.actionButtons}>
-                          {module.name === 'AdminProperties' && mediaItem.isPrimary !== true ? (
+                                  })()}
+                                </View>
+                              </>
+                            ) : null}
                             <Button
-                              label={mediaActionId === mediaKey ? 'Updating…' : 'Set primary'}
-                              variant="ghost"
+                              label={mediaUploadingId === String(getRecordId(detailRecord))
+                                ? 'Uploading…'
+                                : 'Upload photo or video'}
+                              onPress={uploadDetailPropertyMedia}
+                              disabled={mediaUploadingId !== null || mediaActionId !== null || detailLoading}
                               fullWidth={false}
                               style={styles.actionButton}
-                              disabled={mediaActionId !== null || detailLoading}
-                              onPress={() => { updatePropertyMediaItem(mediaItem); }}
                             />
-                          ) : null}
-                          <Button
-                            label={mediaActionId === mediaKey ? 'Working…' : 'Delete media'}
-                            variant="outline"
-                            fullWidth={false}
-                            style={styles.actionButton}
-                            disabled={mediaActionId !== null || detailLoading}
-                            onPress={() => confirmDeletePropertyMedia(mediaItem)}
+                            {!displayMedia.length && !detailRecord.mediaLoadError ? (
+                              <AppText variant="body" color={colors.muted}>
+                                No property photos or videos have been uploaded.
+                              </AppText>
+                            ) : null}
+                          </View>
+                        );
+                      }
+                      return coverUrl ? (
+                        <View style={styles.detailCover}>
+                          <PropertyMediaSlide
+                            uri={coverUrl}
+                            isVideo={isVideoMedia(cover)}
+                            style={styles.detailImage}
+                            aspectRatio={16 / 9}
                           />
                         </View>
+                      ) : null;
+                    })() : null}
+                    {module?.name === 'AdminProperties' ? (
+                      <View style={styles.detailMediaSection}>
+                        <AppText variant="h3" color={pmsAdminColors.primary} style={styles.detailMediaHeading}>
+                          Property photos &amp; videos
+                        </AppText>
+                        <Button
+                          label={mediaUploadingId === String(getRecordId(detailRecord))
+                            ? 'Uploading…'
+                            : 'Add photo or video'}
+                          onPress={uploadDetailPropertyMedia}
+                          disabled={mediaUploadingId !== null || mediaActionId !== null || detailLoading}
+                          fullWidth={false}
+                        />
                       </View>
-                    );
-                  }) : null}
-                </>
-              ) : null}
-            </ScrollView>
-            <View style={styles.modalActions}>
-              {module?.name === 'AdminApplications' && detailRecord ? (() => {
-                const appStatus = getTenantApplicationStatus(detailRecord);
-                const isApproved = appStatus === 'APPROVED';
-                const isRejected = appStatus === 'REJECTED';
-                const isStaff = sessionStore.getUser()?.role === 'STAFF';
-
-                return (
-                  <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                    <View style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: isApproved ? '#B7E4C7' : isRejected ? '#F8B4B4' : colors.border,
-                      backgroundColor: isApproved ? '#FDF2F2' : isRejected ? '#FDECEC' : '#FFF5E7',
-                    }}>
-                      <Icon
-                        name={isApproved ? 'check' : isRejected ? 'alert' : 'clock'}
-                        size={14}
-                        color={isApproved ? '#940106' : isRejected ? '#B42318' : '#B97017'}
-                      />
-                      <AppText
-                        variant="caption"
-                        color={isApproved ? '#940106' : isRejected ? '#B42318' : '#B97017'}
-                        style={{ marginLeft: 6, fontWeight: '700' }}
-                        numberOfLines={1}>
-                        Application {appStatus.replace(/_/g, ' ')}
+                    ) : null}
+                    {!isEnquiryModule ? getPropertyDetails(detailRecord).map(([label, value]) => (
+                      <View key={label} style={styles.detailRow}>
+                        <AppText variant="caption" color={colors.muted} style={styles.detailLabel}>
+                          {label}
+                        </AppText>
+                        <AppText variant="label" style={styles.detailValue}>{value}</AppText>
+                      </View>
+                    )) : null}
+                    {!isEnquiryModule && module?.name !== 'AdminRent' && module?.name !== 'AdminLease' &&
+                      getPropertyMedia(detailRecord).length > 1 ? (
+                      <AppText variant="caption" color={colors.muted} style={styles.detailMediaCount}>
+                        {getPropertyMedia(detailRecord).length} media items
                       </AppText>
-                    </View>
+                    ) : null}
+                    {!isEnquiryModule && (module?.name === 'AdminProperties' || module?.name === 'AdminProjects')
+                      ? getPropertyMedia(detailRecord).map((mediaItem, index) => {
+                        const mediaId = mediaItem.id ?? mediaItem.mediaId;
+                        const mediaKey = String(mediaId ?? index);
+                        return (
+                          <View key={mediaKey} style={styles.workflowRecord}>
+                            <AppText variant="caption" color={colors.muted}>
+                              {mediaItem.isPrimary === true ? 'Primary media' : `Media ${index + 1}`}
+                            </AppText>
+                            <View style={styles.actionButtons}>
+                              {module.name === 'AdminProperties' && mediaItem.isPrimary !== true ? (
+                                <Button
+                                  label={mediaActionId === mediaKey ? 'Updating…' : 'Set primary'}
+                                  variant="ghost"
+                                  fullWidth={false}
+                                  style={styles.actionButton}
+                                  disabled={mediaActionId !== null || detailLoading}
+                                  onPress={() => { updatePropertyMediaItem(mediaItem); }}
+                                />
+                              ) : null}
+                              <Button
+                                label={mediaActionId === mediaKey ? 'Working…' : 'Delete media'}
+                                variant="outline"
+                                fullWidth={false}
+                                style={styles.actionButton}
+                                disabled={mediaActionId !== null || detailLoading}
+                                onPress={() => confirmDeletePropertyMedia(mediaItem)}
+                              />
+                            </View>
+                          </View>
+                        );
+                      }) : null}
+                  </>
+                ) : null}
+              </ScrollView>
+              <View style={styles.modalActions}>
+                {module?.name === 'AdminApplications' && detailRecord ? (() => {
+                  const appStatus = getTenantApplicationStatus(detailRecord);
+                  const isApproved = appStatus === 'APPROVED';
+                  const isRejected = appStatus === 'REJECTED';
+                  const isStaff = sessionStore.getUser()?.role === 'STAFF';
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      {!isApproved && !isRejected && !isStaff ? (
-                        <>
+                  return (
+                    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                      <View style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: isApproved ? '#B7E4C7' : isRejected ? '#F8B4B4' : colors.border,
+                        backgroundColor: isApproved ? '#FDF2F2' : isRejected ? '#FDECEC' : '#FFF5E7',
+                      }}>
+                        <Icon
+                          name={isApproved ? 'check' : isRejected ? 'alert' : 'clock'}
+                          size={14}
+                          color={isApproved ? '#940106' : isRejected ? '#B42318' : '#B97017'}
+                        />
+                        <AppText
+                          variant="caption"
+                          color={isApproved ? '#940106' : isRejected ? '#B42318' : '#B97017'}
+                          style={{ marginLeft: 6, fontWeight: '700' }}
+                          numberOfLines={1}>
+                          Application {appStatus.replace(/_/g, ' ')}
+                        </AppText>
+                      </View>
+
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {!isApproved && !isRejected && !isStaff ? (
+                          <>
+                            <Button
+                              label={applicationActionSaving ? 'Approving…' : 'Approve'}
+                              variant="primary"
+                              fullWidth={false}
+                              style={{ backgroundColor: '#940106', borderColor: '#940106', minWidth: 90 }}
+                              loading={applicationActionSaving}
+                              disabled={detailLoading || applicationActionSaving}
+                              onPress={() => handleApproveApplication(detailRecord)}
+                            />
+                            <Button
+                              label="Reject"
+                              variant="outline"
+                              fullWidth={false}
+                              textColor="#C92A36"
+                              style={{ borderColor: '#C92A36', minWidth: 80 }}
+                              disabled={detailLoading || applicationActionSaving}
+                              onPress={() => handleRejectApplication(detailRecord)}
+                            />
+                          </>
+                        ) : null}
+
+                        {isApproved ? (
                           <Button
-                            label={applicationActionSaving ? 'Approving…' : 'Approve'}
-                            variant="primary"
-                            fullWidth={false}
-                            style={{ backgroundColor: '#940106', borderColor: '#940106', minWidth: 90 }}
-                            loading={applicationActionSaving}
-                            disabled={detailLoading || applicationActionSaving}
-                            onPress={() => handleApproveApplication(detailRecord)}
-                          />
-                          <Button
-                            label="Reject"
+                            label="Proceed to KYC →"
                             variant="outline"
                             fullWidth={false}
-                            textColor="#C92A36"
-                            style={{ borderColor: '#C92A36', minWidth: 80 }}
-                            disabled={detailLoading || applicationActionSaving}
-                            onPress={() => handleRejectApplication(detailRecord)}
+                            disabled={detailLoading || workflowLoading}
+                            onPress={() => {
+                              const application = detailRecord;
+                              setDetailRecord(null);
+                              loadWorkflowRecords(application);
+                            }}
                           />
-                        </>
-                      ) : null}
+                        ) : null}
 
-                      {isApproved ? (
                         <Button
-                          label="Proceed to KYC →"
+                          label="Close"
                           variant="outline"
                           fullWidth={false}
-                          disabled={detailLoading || workflowLoading}
-                          onPress={() => {
-                            const application = detailRecord;
-                            setDetailRecord(null);
-                            loadWorkflowRecords(application);
-                          }}
+                          disabled={detailLoading || applicationActionSaving}
+                          onPress={() => setDetailRecord(null)}
                         />
-                      ) : null}
-
-                      <Button
-                        label="Close"
-                        variant="outline"
-                        fullWidth={false}
-                        disabled={detailLoading || applicationActionSaving}
-                        onPress={() => setDetailRecord(null)}
-                      />
+                      </View>
                     </View>
-                  </View>
-                );
-              })() : (
-                <Button
-                  label="Close"
-                  variant="outline"
-                  fullWidth={false}
-                  disabled={detailLoading}
-                  onPress={() => setDetailRecord(null)}
-                />
-              )}
+                  );
+                })() : (
+                  <Button
+                    label="Close"
+                    variant="outline"
+                    fullWidth={false}
+                    disabled={detailLoading}
+                    onPress={() => setDetailRecord(null)}
+                  />
+                )}
+              </View>
             </View>
           </View>
-        </View>
         )}
       </Modal>
 
@@ -11415,7 +12677,10 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         }}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              contentContainerStyle={{ paddingBottom: 140 }}>
               <AppText variant="h2" style={styles.modalTitle}>Upload KYC Document</AppText>
               <AppText variant="caption" color={colors.muted} style={styles.payloadHelp}>
                 Upload an authentic tenant-supplied document for the selected case. Uploading does not verify or accept it.
@@ -11529,7 +12794,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                           ? 'Delete record?'
                           : selectedAction === 'requestKyc'
                             ? 'Request KYC Documents'
-                          : ACTIONS[module.name]?.find(item => item.action === selectedAction)?.label ?? 'Update record'}
+                            : ACTIONS[module.name]?.find(item => item.action === selectedAction)?.label ?? 'Update record'}
                   </AppText>
                 </View>
               )}
@@ -11543,7 +12808,10 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
               </Pressable>
             </View>
 
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              contentContainerStyle={{ paddingBottom: 140 }}>
               {module.name === 'AdminMoveIn' && selectedAction === 'completeMoveIn' ? (
                 <View style={{ backgroundColor: '#F0F9FF', borderColor: '#BAE6FD', borderWidth: 1, borderRadius: 8, padding: 12, marginBottom: 14 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
@@ -11565,20 +12833,20 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                     : editorMode === 'create' && module.name === 'AdminRent'
                       ? 'Enter the provider details and the property details.'
                       : editorMode === 'action' && selectedAction === 'delete'
-                      ? `This will permanently delete ${getRecordTitle(selectedRecord ?? {})}. This action cannot be undone.`
-                      : editorMode === 'action'
-                        ? selectedAction === 'resetPassword'
-                          ? 'Set a new password for this account.'
-                          : selectedAction === 'requestKyc'
-                            ? 'Confirm the application / case ID. Identity and address proof are selected by default. Sending a request does not verify or accept a document.'
-                          : selectedAction === 'enable'
-                            ? 'This account will be able to sign in again.'
-                            : selectedAction === 'disable'
-                              ? 'This account will no longer be able to sign in.'
-                              : `Enter the details to ${ACTIONS[module.name]?.find(item => item.action === selectedAction)?.label.toLowerCase() ?? 'update this record'}.`
-                        : editorMode === 'edit'
-                          ? 'Update the details below.'
-                          : 'Enter the details below.'}
+                        ? `This will permanently delete ${getRecordTitle(selectedRecord ?? {})}. This action cannot be undone.`
+                        : editorMode === 'action'
+                          ? selectedAction === 'resetPassword'
+                            ? 'Set a new password for this account.'
+                            : selectedAction === 'requestKyc'
+                              ? 'Confirm the application / case ID. Identity and address proof are selected by default. Sending a request does not verify or accept a document.'
+                              : selectedAction === 'enable'
+                                ? 'This account will be able to sign in again.'
+                                : selectedAction === 'disable'
+                                  ? 'This account will no longer be able to sign in.'
+                                  : `Enter the details to ${ACTIONS[module.name]?.find(item => item.action === selectedAction)?.label.toLowerCase() ?? 'update this record'}.`
+                          : editorMode === 'edit'
+                            ? 'Update the details below.'
+                            : 'Enter the details below.'}
                 </AppText>
               )}
               {editorMode === 'action' && selectedAction === 'delete' ? (
@@ -11601,593 +12869,773 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                     </AppText>
                   ) : null}
                   {editorMode === 'create' && module.name === 'AdminInvitations' ? (
-                <>
-                  {invitationVisitBookingId ? (
-                    <AppText variant="caption" color={colors.muted} style={styles.payloadHelp}>
-                      Linked to visit #{invitationVisitBookingId}
-                      {invitationLinkedApplicationId
-                        ? `. Related application #${invitationLinkedApplicationId} is shown for context.`
-                        : '.'}
-                      {' '}The invitation request will include the visit ID. The current API contract has no separate application ID field.
-                    </AppText>
-                  ) : null}
-                  {missingInvitationFields.length ? (
-                    <AppText variant="caption" color={colors.error} style={styles.payloadHelp}>
-                      Complete the required {missingInvitationFields.join(', ')} before sending. You can enter missing details here.
-                    </AppText>
-                  ) : null}
-                  <TextField label="Recipient name" value={invitationName} onChangeText={setInvitationName}
-                    autoCapitalize="words" required />
-                  <TextField label="Recipient email" value={invitationEmail} onChangeText={setInvitationEmail}
-                    keyboardType="email-address" autoCapitalize="none" required />
-                  <TextField label="Recipient mobile" value={invitationMobile}
-                    onChangeText={setInvitationMobile} keyboardType="phone-pad" required />
-                  <TextField label="Property ID" value={invitationPropertyId} onChangeText={setInvitationPropertyId}
-                    keyboardType="number-pad" required />
-                  <TextField label="Property visit booking ID (optional)" value={invitationVisitBookingId}
-                    onChangeText={setInvitationVisitBookingId} keyboardType="number-pad" />
-                  <View style={styles.actionButtons}>
-                    <Button label="Rental" variant={invitationPropertyType === 'RENT' ? 'primary' : 'outline'}
-                      fullWidth={false} style={styles.actionButton}
-                      onPress={() => setInvitationPropertyType('RENT')} />
-                    <Button label="Lease" variant={invitationPropertyType === 'LEASE' ? 'primary' : 'outline'}
-                      fullWidth={false} style={styles.actionButton}
-                      onPress={() => setInvitationPropertyType('LEASE')} />
-                  </View>
-                  <AppText variant="caption" color={colors.muted}>Invitation source</AppText>
-                  <View style={styles.actionButtons}>
-                    {([
-                      { value: 'ADMIN_EXISTING_USER', label: 'Existing customer' },
-                      { value: 'ADMIN_NEW_USER', label: 'New customer' },
-                    ] as const).map(item => (
-                      <Button
-                        key={item.value}
-                        label={item.label}
-                        variant={invitationSource === item.value ? 'primary' : 'outline'}
-                        fullWidth={false}
-                        style={styles.actionButton}
-                        onPress={() => setInvitationSource(item.value)}
-                      />
-                    ))}
-                  </View>
-                </>
-              ) : editorMode === 'create' && module.name === 'AdminRent' ? (
-                <View style={{ gap: 14 }}>
-                  {/* Provider details section */}
-                  <View style={styles.formSectionBox}>
-                    <View style={styles.formSectionHeader}>
-                      <View style={styles.formSectionIconBadge}>
-                        <Icon name="user" size={15} color={colors.primary} />
-                      </View>
-                      <AppText variant="h3" style={styles.formSectionTitle}>
-                        Provider details
-                      </AppText>
-                      <View style={styles.confidentialPill}>
-                        <AppText variant="caption" style={styles.confidentialPillText}>
-                          (confidential)
+                    <>
+                      {invitationVisitBookingId ? (
+                        <AppText variant="caption" color={colors.muted} style={styles.payloadHelp}>
+                          Linked to visit #{invitationVisitBookingId}
+                          {invitationLinkedApplicationId
+                            ? `. Related application #${invitationLinkedApplicationId} is shown for context.`
+                            : '.'}
+                          {' '}The invitation request will include the visit ID. The current API contract has no separate application ID field.
                         </AppText>
+                      ) : null}
+                      {missingInvitationFields.length ? (
+                        <AppText variant="caption" color={colors.error} style={styles.payloadHelp}>
+                          Complete the required {missingInvitationFields.join(', ')} before sending. You can enter missing details here.
+                        </AppText>
+                      ) : null}
+                      <TextField label="Recipient name" value={invitationName} onChangeText={setInvitationName}
+                        autoCapitalize="words" required />
+                      <TextField label="Recipient email" value={invitationEmail} onChangeText={setInvitationEmail}
+                        keyboardType="email-address" autoCapitalize="none" required />
+                      <TextField label="Recipient mobile" value={invitationMobile}
+                        onChangeText={setInvitationMobile} keyboardType="phone-pad" required />
+                      <TextField label="Property ID" value={invitationPropertyId} onChangeText={setInvitationPropertyId}
+                        keyboardType="number-pad" required />
+                      <TextField label="Property visit booking ID (optional)" value={invitationVisitBookingId}
+                        onChangeText={setInvitationVisitBookingId} keyboardType="number-pad" />
+                      <View style={styles.actionButtons}>
+                        <Button label="Rental" variant={invitationPropertyType === 'RENT' ? 'primary' : 'outline'}
+                          fullWidth={false} style={styles.actionButton}
+                          onPress={() => setInvitationPropertyType('RENT')} />
+                        <Button label="Lease" variant={invitationPropertyType === 'LEASE' ? 'primary' : 'outline'}
+                          fullWidth={false} style={styles.actionButton}
+                          onPress={() => setInvitationPropertyType('LEASE')} />
                       </View>
-                    </View>
+                      <AppText variant="caption" color={colors.muted}>Invitation source</AppText>
+                      <View style={styles.actionButtons}>
+                        {([
+                          { value: 'ADMIN_EXISTING_USER', label: 'Existing customer' },
+                          { value: 'ADMIN_NEW_USER', label: 'New customer' },
+                        ] as const).map(item => (
+                          <Button
+                            key={item.value}
+                            label={item.label}
+                            variant={invitationSource === item.value ? 'primary' : 'outline'}
+                            fullWidth={false}
+                            style={styles.actionButton}
+                            onPress={() => setInvitationSource(item.value)}
+                          />
+                        ))}
+                      </View>
+                    </>
+                  ) : editorMode === 'create' && module.name === 'AdminRent' ? (
+                    <View style={{ gap: 14 }}>
+                      {/* Provider details section */}
+                      <View style={styles.formSectionBox}>
+                        <View style={styles.formSectionHeader}>
+                          <View style={styles.formSectionIconBadge}>
+                            <Icon name="user" size={15} color={colors.primary} />
+                          </View>
+                          <AppText variant="h3" style={styles.formSectionTitle}>
+                            Provider details
+                          </AppText>
+                          <View style={styles.confidentialPill}>
+                            <AppText variant="caption" style={styles.confidentialPillText}>
+                              (confidential)
+                            </AppText>
+                          </View>
+                        </View>
 
-                    <TextField
-                      label="Provider name"
-                      placeholder="Provider name"
-                      value={formValues['provider.name'] ?? ''}
-                      onChangeText={value => setFormValues(current => ({ ...current, 'provider.name': value }))}
-                      autoCapitalize="words"
-                      required
-                    />
-
-                    <View style={styles.formTwoColRow}>
-                      <View style={styles.formTwoColItem}>
                         <TextField
-                          label="Phone number"
-                          placeholder="10-digit mobile number"
-                          value={formValues['provider.phone'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'provider.phone': value }))}
-                          keyboardType="phone-pad"
-                          required
-                        />
-                      </View>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="Email"
-                          placeholder="Email"
-                          value={formValues['provider.email'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'provider.email': value }))}
-                          keyboardType="email-address"
-                          autoCapitalize="none"
-                          required
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.formTwoColRow}>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="License no."
-                          placeholder="e.g., MH-11"
-                          value={formValues['provider.licenseNo'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'provider.licenseNo': value }))}
-                          autoCapitalize="characters"
-                          required
-                        />
-                      </View>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="Provider location"
-                          placeholder="Provider location"
-                          value={formValues['provider.location'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'provider.location': value }))}
+                          label="Provider name"
+                          placeholder="Provider name"
+                          value={formValues['provider.name'] ?? ''}
+                          onChangeText={value => setFormValues(current => ({ ...current, 'provider.name': value }))}
                           autoCapitalize="words"
                           required
                         />
+
+                        <View style={styles.formTwoColRow}>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Phone number"
+                              placeholder="10-digit mobile number"
+                              value={formValues['provider.phone'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'provider.phone': value }))}
+                              keyboardType="phone-pad"
+                              required
+                            />
+                          </View>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Email"
+                              placeholder="Email"
+                              value={formValues['provider.email'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'provider.email': value }))}
+                              keyboardType="email-address"
+                              autoCapitalize="none"
+                              required
+                            />
+                          </View>
+                        </View>
+
+                        <View style={styles.formTwoColRow}>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="License no."
+                              placeholder="e.g., MH-11"
+                              value={formValues['provider.licenseNo'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'provider.licenseNo': value }))}
+                              autoCapitalize="characters"
+                              required
+                            />
+                          </View>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Provider location"
+                              placeholder="Provider location"
+                              value={formValues['provider.location'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'provider.location': value }))}
+                              autoCapitalize="words"
+                              required
+                            />
+                          </View>
+                        </View>
                       </View>
-                    </View>
-                  </View>
 
-                  {/* Property details section */}
-                  <View style={styles.formSectionBox}>
-                    <View style={styles.formSectionHeader}>
-                      <View style={styles.formSectionIconBadge}>
-                        <Icon name="home" size={15} color={colors.primary} />
-                      </View>
-                      <AppText variant="h3" style={styles.formSectionTitle}>
-                        Property details
-                      </AppText>
-                    </View>
+                      {/* Property details section */}
+                      <View style={styles.formSectionBox}>
+                        <View style={styles.formSectionHeader}>
+                          <View style={styles.formSectionIconBadge}>
+                            <Icon name="home" size={15} color={colors.primary} />
+                          </View>
+                          <AppText variant="h3" style={styles.formSectionTitle}>
+                            Property details
+                          </AppText>
+                        </View>
 
-                    {/* Property type * */}
-                    <View style={styles.formChipSection}>
-                      <AppText variant="label" style={styles.formInputLabel}>
-                        Property type <AppText color={colors.error}>*</AppText>
-                      </AppText>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
-                        {RENT_PROPERTY_TYPES.map(type => {
-                          const isSelected = formValues['property.propertyType'] === type;
-                          return (
-                            <Pressable
-                              key={type}
-                              accessibilityRole="button"
-                              accessibilityLabel={type}
-                              onPress={() => setFormValues(current => ({ ...current, 'property.propertyType': type }))}
-                              style={[
-                                styles.formChoiceChip,
-                                isSelected && styles.formChoiceChipSelected,
-                              ]}>
-                              <AppText
-                                variant="caption"
-                                style={[
-                                  styles.formChoiceChipText,
-                                  isSelected && styles.formChoiceChipTextSelected,
-                                ]}>
-                                {type}
-                              </AppText>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
+                        {/* Property type * */}
+                        <View style={styles.formChipSection}>
+                          <AppText variant="label" style={styles.formInputLabel}>
+                            Property type <AppText color={colors.error}>*</AppText>
+                          </AppText>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
+                            {RENT_PROPERTY_TYPES.map(type => {
+                              const isSelected = formValues['property.propertyType'] === type;
+                              return (
+                                <Pressable
+                                  key={type}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={type}
+                                  onPress={() => setFormValues(current => ({ ...current, 'property.propertyType': type }))}
+                                  style={[
+                                    styles.formChoiceChip,
+                                    isSelected && styles.formChoiceChipSelected,
+                                  ]}>
+                                  <AppText
+                                    variant="caption"
+                                    style={[
+                                      styles.formChoiceChipText,
+                                      isSelected && styles.formChoiceChipTextSelected,
+                                    ]}>
+                                    {type}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
 
-                    {/* Bedroom type */}
-                    <View style={styles.formChipSection}>
-                      <AppText variant="label" style={styles.formInputLabel}>
-                        Bedroom type
-                      </AppText>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
-                        {RENT_BEDROOM_TYPES.map(type => {
-                          const isSelected = formValues['property.bedroomType'] === type;
-                          return (
-                            <Pressable
-                              key={type}
-                              accessibilityRole="button"
-                              accessibilityLabel={type}
-                              onPress={() => setFormValues(current => ({ ...current, 'property.bedroomType': type }))}
-                              style={[
-                                styles.formChoiceChip,
-                                isSelected && styles.formChoiceChipSelected,
-                              ]}>
-                              <AppText
-                                variant="caption"
-                                style={[
-                                  styles.formChoiceChipText,
-                                  isSelected && styles.formChoiceChipTextSelected,
-                                ]}>
-                                {type}
-                              </AppText>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
+                        {/* Bedroom type */}
+                        <View style={styles.formChipSection}>
+                          <AppText variant="label" style={styles.formInputLabel}>
+                            Bedroom type
+                          </AppText>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
+                            {RENT_BEDROOM_TYPES.map(type => {
+                              const isSelected = formValues['property.bedroomType'] === type;
+                              return (
+                                <Pressable
+                                  key={type}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={type}
+                                  onPress={() => setFormValues(current => ({ ...current, 'property.bedroomType': type }))}
+                                  style={[
+                                    styles.formChoiceChip,
+                                    isSelected && styles.formChoiceChipSelected,
+                                  ]}>
+                                  <AppText
+                                    variant="caption"
+                                    style={[
+                                      styles.formChoiceChipText,
+                                      isSelected && styles.formChoiceChipTextSelected,
+                                    ]}>
+                                    {type}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
 
-                    {/* Bedrooms & Bathrooms */}
-                    <View style={styles.formTwoColRow}>
-                      <View style={styles.formTwoColItem}>
+                        {/* Bedrooms & Bathrooms */}
+                        <View style={styles.formTwoColRow}>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Number of bedrooms"
+                              placeholder="Number of bedrooms"
+                              value={formValues['property.noOfBedrooms'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.noOfBedrooms': value }))}
+                              keyboardType="number-pad"
+                            />
+                          </View>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Number of bathrooms"
+                              placeholder="Number of bathrooms"
+                              value={formValues['property.noOfBathrooms'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.noOfBathrooms': value }))}
+                              keyboardType="number-pad"
+                            />
+                          </View>
+                        </View>
+
+                        {/* Furnishing */}
+                        <View style={styles.formChipSection}>
+                          <AppText variant="label" style={styles.formInputLabel}>
+                            Furnishing
+                          </AppText>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
+                            {RENT_FURNISHING_TYPES.map(f => {
+                              const isSelected = formValues['property.furnishingType'] === f;
+                              return (
+                                <Pressable
+                                  key={f}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={f}
+                                  onPress={() => setFormValues(current => ({ ...current, 'property.furnishingType': f }))}
+                                  style={[
+                                    styles.formChoiceChip,
+                                    isSelected && styles.formChoiceChipSelected,
+                                  ]}>
+                                  <AppText
+                                    variant="caption"
+                                    style={[
+                                      styles.formChoiceChipText,
+                                      isSelected && styles.formChoiceChipTextSelected,
+                                    ]}>
+                                    {f}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
+
+                        {/* Facing direction */}
+                        <View style={styles.formChipSection}>
+                          <AppText variant="label" style={styles.formInputLabel}>
+                            Facing direction
+                          </AppText>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
+                            {RENT_FACING_DIRECTIONS.map(dir => {
+                              const isSelected = formValues['property.facingDirection'] === dir;
+                              return (
+                                <Pressable
+                                  key={dir}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={dir}
+                                  onPress={() => setFormValues(current => ({ ...current, 'property.facingDirection': dir }))}
+                                  style={[
+                                    styles.formChoiceChip,
+                                    isSelected && styles.formChoiceChipSelected,
+                                  ]}>
+                                  <AppText
+                                    variant="caption"
+                                    style={[
+                                      styles.formChoiceChipText,
+                                      isSelected && styles.formChoiceChipTextSelected,
+                                    ]}>
+                                    {dir}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
+
+                        {/* Area (sq.ft.) & Area / locality * */}
+                        <View style={styles.formTwoColRow}>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Area (sq.ft.)"
+                              placeholder="Area (sq.ft.)"
+                              value={formValues['property.areaSqft'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.areaSqft': value }))}
+                              keyboardType="number-pad"
+                            />
+                          </View>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Area / locality"
+                              placeholder="Area / locality"
+                              value={formValues['property.area'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.area': value }))}
+                              required
+                            />
+                          </View>
+                        </View>
+
+                        {/* City * & Pin code * */}
+                        <View style={styles.formTwoColRow}>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="City"
+                              placeholder="City"
+                              value={formValues['property.city'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.city': value }))}
+                              required
+                            />
+                          </View>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Pin code"
+                              placeholder="6-digit PIN code"
+                              value={formValues['property.pincode'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.pincode': value }))}
+                              keyboardType="number-pad"
+                              maxLength={6}
+                              required
+                            />
+                          </View>
+                        </View>
+
+                        {/* Preferred for */}
+                        <View style={styles.formChipSection}>
+                          <AppText variant="label" style={styles.formInputLabel}>
+                            Preferred for
+                          </AppText>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
+                            {RENT_PREFERRED_FOR.map(pref => {
+                              const isSelected = formValues['property.preferredFor'] === pref;
+                              return (
+                                <Pressable
+                                  key={pref}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={pref}
+                                  onPress={() => setFormValues(current => ({ ...current, 'property.preferredFor': pref }))}
+                                  style={[
+                                    styles.formChoiceChip,
+                                    isSelected && styles.formChoiceChipSelected,
+                                  ]}>
+                                  <AppText
+                                    variant="caption"
+                                    style={[
+                                      styles.formChoiceChipText,
+                                      isSelected && styles.formChoiceChipTextSelected,
+                                    ]}>
+                                    {pref}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
+
+                        {/* Monthly rent (₹) * & Deposit amount (₹) */}
+                        <View style={styles.formTwoColRow}>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Monthly rent (₹)"
+                              placeholder="Monthly rent"
+                              value={formValues['property.monthlyRent'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.monthlyRent': value }))}
+                              keyboardType="numeric"
+                              required
+                            />
+                          </View>
+                          <View style={styles.formTwoColItem}>
+                            <TextField
+                              label="Deposit amount (₹)"
+                              placeholder="Deposit amount"
+                              value={formValues['property.depositAmount'] ?? ''}
+                              onChangeText={value => setFormValues(current => ({ ...current, 'property.depositAmount': value }))}
+                              keyboardType="numeric"
+                            />
+                          </View>
+                        </View>
+
+                        {/* About property */}
                         <TextField
-                          label="Number of bedrooms"
-                          placeholder="Number of bedrooms"
-                          value={formValues['property.noOfBedrooms'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.noOfBedrooms': value }))}
-                          keyboardType="number-pad"
+                          label="About property"
+                          placeholder="About property"
+                          value={formValues['property.aboutProperty'] ?? ''}
+                          onChangeText={value => setFormValues(current => ({ ...current, 'property.aboutProperty': value }))}
+                          multiline
                         />
-                      </View>
-                      <View style={styles.formTwoColItem}>
+
+                        {/* Description */}
                         <TextField
-                          label="Number of bathrooms"
-                          placeholder="Number of bathrooms"
-                          value={formValues['property.noOfBathrooms'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.noOfBathrooms': value }))}
-                          keyboardType="number-pad"
+                          label="Description"
+                          placeholder="Description"
+                          value={formValues['property.description'] ?? ''}
+                          onChangeText={value => setFormValues(current => ({ ...current, 'property.description': value }))}
+                          multiline
                         />
-                      </View>
-                    </View>
 
-                    {/* Furnishing */}
-                    <View style={styles.formChipSection}>
-                      <AppText variant="label" style={styles.formInputLabel}>
-                        Furnishing
-                      </AppText>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
-                        {RENT_FURNISHING_TYPES.map(f => {
-                          const isSelected = formValues['property.furnishingType'] === f;
-                          return (
-                            <Pressable
-                              key={f}
-                              accessibilityRole="button"
-                              accessibilityLabel={f}
-                              onPress={() => setFormValues(current => ({ ...current, 'property.furnishingType': f }))}
-                              style={[
-                                styles.formChoiceChip,
-                                isSelected && styles.formChoiceChipSelected,
-                              ]}>
-                              <AppText
-                                variant="caption"
-                                style={[
-                                  styles.formChoiceChipText,
-                                  isSelected && styles.formChoiceChipTextSelected,
-                                ]}>
-                                {f}
-                              </AppText>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-
-                    {/* Facing direction */}
-                    <View style={styles.formChipSection}>
-                      <AppText variant="label" style={styles.formInputLabel}>
-                        Facing direction
-                      </AppText>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
-                        {RENT_FACING_DIRECTIONS.map(dir => {
-                          const isSelected = formValues['property.facingDirection'] === dir;
-                          return (
-                            <Pressable
-                              key={dir}
-                              accessibilityRole="button"
-                              accessibilityLabel={dir}
-                              onPress={() => setFormValues(current => ({ ...current, 'property.facingDirection': dir }))}
-                              style={[
-                                styles.formChoiceChip,
-                                isSelected && styles.formChoiceChipSelected,
-                              ]}>
-                              <AppText
-                                variant="caption"
-                                style={[
-                                  styles.formChoiceChipText,
-                                  isSelected && styles.formChoiceChipTextSelected,
-                                ]}>
-                                {dir}
-                              </AppText>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-
-                    {/* Area (sq.ft.) & Area / locality * */}
-                    <View style={styles.formTwoColRow}>
-                      <View style={styles.formTwoColItem}>
+                        {/* Amenities * */}
                         <TextField
-                          label="Area (sq.ft.)"
-                          placeholder="Area (sq.ft.)"
-                          value={formValues['property.areaSqft'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.areaSqft': value }))}
-                          keyboardType="number-pad"
-                        />
-                      </View>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="Area / locality"
-                          placeholder="Area / locality"
-                          value={formValues['property.area'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.area': value }))}
+                          label="Amenities"
+                          placeholder="CCTV, Wi-Fi, power backup, weekly cleaning..."
+                          value={formValues['property.amenities'] ?? ''}
+                          onChangeText={value => setFormValues(current => ({ ...current, 'property.amenities': value }))}
+                          multiline
                           required
                         />
                       </View>
-                    </View>
 
-                    {/* City * & Pin code * */}
-                    <View style={styles.formTwoColRow}>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="City"
-                          placeholder="City"
-                          value={formValues['property.city'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.city': value }))}
-                          required
-                        />
+                      {/* Bottom notice box matching web portal screenshot */}
+                      <View style={styles.formNoticeBox}>
+                        <View style={{ marginTop: 2, marginRight: 8 }}>
+                          <Icon name="alert" size={16} color="#B45309" />
+                        </View>
+                        <AppText variant="caption" style={styles.formNoticeText}>
+                          New properties start as Pending and Unverified. Staff verifies, PMSAdmin approves, then the property can be published. Deposit clearance, availability dates, slot prices and neighbouring names can be edited with Edit after the property is created.
+                        </AppText>
                       </View>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="Pin code"
-                          placeholder="6-digit PIN code"
-                          value={formValues['property.pincode'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.pincode': value }))}
-                          keyboardType="number-pad"
-                          maxLength={6}
-                          required
-                        />
-                      </View>
-                    </View>
-
-                    {/* Preferred for */}
-                    <View style={styles.formChipSection}>
-                      <AppText variant="label" style={styles.formInputLabel}>
-                        Preferred for
-                      </AppText>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.formChipRow}>
-                        {RENT_PREFERRED_FOR.map(pref => {
-                          const isSelected = formValues['property.preferredFor'] === pref;
-                          return (
-                            <Pressable
-                              key={pref}
-                              accessibilityRole="button"
-                              accessibilityLabel={pref}
-                              onPress={() => setFormValues(current => ({ ...current, 'property.preferredFor': pref }))}
-                              style={[
-                                styles.formChoiceChip,
-                                isSelected && styles.formChoiceChipSelected,
-                              ]}>
-                              <AppText
-                                variant="caption"
-                                style={[
-                                  styles.formChoiceChipText,
-                                  isSelected && styles.formChoiceChipTextSelected,
-                                ]}>
-                                {pref}
-                              </AppText>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-
-                    {/* Monthly rent (₹) * & Deposit amount (₹) */}
-                    <View style={styles.formTwoColRow}>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="Monthly rent (₹)"
-                          placeholder="Monthly rent"
-                          value={formValues['property.monthlyRent'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.monthlyRent': value }))}
-                          keyboardType="numeric"
-                          required
-                        />
-                      </View>
-                      <View style={styles.formTwoColItem}>
-                        <TextField
-                          label="Deposit amount (₹)"
-                          placeholder="Deposit amount"
-                          value={formValues['property.depositAmount'] ?? ''}
-                          onChangeText={value => setFormValues(current => ({ ...current, 'property.depositAmount': value }))}
-                          keyboardType="numeric"
-                        />
-                      </View>
-                    </View>
-
-                    {/* About property */}
-                    <TextField
-                      label="About property"
-                      placeholder="About property"
-                      value={formValues['property.aboutProperty'] ?? ''}
-                      onChangeText={value => setFormValues(current => ({ ...current, 'property.aboutProperty': value }))}
-                      multiline
-                    />
-
-                    {/* Description */}
-                    <TextField
-                      label="Description"
-                      placeholder="Description"
-                      value={formValues['property.description'] ?? ''}
-                      onChangeText={value => setFormValues(current => ({ ...current, 'property.description': value }))}
-                      multiline
-                    />
-
-                    {/* Amenities * */}
-                    <TextField
-                      label="Amenities"
-                      placeholder="CCTV, Wi-Fi, power backup, weekly cleaning..."
-                      value={formValues['property.amenities'] ?? ''}
-                      onChangeText={value => setFormValues(current => ({ ...current, 'property.amenities': value }))}
-                      multiline
-                      required
-                    />
-                  </View>
-
-                  {/* Bottom notice box matching web portal screenshot */}
-                  <View style={styles.formNoticeBox}>
-                    <View style={{ marginTop: 2, marginRight: 8 }}>
-                      <Icon name="alert" size={16} color="#B45309" />
-                    </View>
-                    <AppText variant="caption" style={styles.formNoticeText}>
-                      New properties start as Pending and Unverified. Staff verifies, PMSAdmin approves, then the property can be published. Deposit clearance, availability dates, slot prices and neighbouring names can be edited with Edit after the property is created.
-                    </AppText>
-                  </View>
-                </View>
-              ) : (
-                editorFields.length
-                  ? editorFields.map(field => field.boolean ? (
-                    <Button
-                      key={field.key}
-                      label={`${field.label}: ${formValues[field.key] === 'true' ? 'Yes' : 'No'}`}
-                      variant={formValues[field.key] === 'true' ? 'primary' : 'outline'}
-                      onPress={() => setFormValues(current => ({
-                        ...current,
-                        [field.key]: current[field.key] === 'true' ? 'false' : 'true',
-                      }))}
-                    />
-                  ) : module.name === 'AdminPayments' &&
-                    (field.key === 'paymentType' || field.key === 'paymentMode') ? (
-                    <View key={field.key}>
-                      <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
-                      <View style={styles.actionButtons}>
-                        {(field.key === 'paymentType'
-                          ? ['SECURITY_DEPOSIT', 'ADVANCE_RENT', 'FULL_SETTLEMENT']
-                          : ['BANK_TRANSFER', 'UPI', 'CHEQUE', 'CASH']
-                        ).map(value => (
-                          <Button
-                            key={value}
-                            label={value.replace(/_/g, ' ')}
-                            variant={formValues[field.key] === value ? 'primary' : 'outline'}
-                            fullWidth={false}
-                            style={styles.actionButton}
-                            onPress={() => setFormValues(current => ({ ...current, [field.key]: value }))}
-                          />
-                        ))}
-                      </View>
-                    </View>
-                  ) : module.name === 'AdminMoveIn' && field.key === 'inventoryInspection.status' ? (
-                    <View key={field.key}>
-                      <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
-                      <View style={styles.actionButtons}>
-                        {(['PASSED', 'WAIVED', 'CONDITIONAL'] as const).map(value => (
-                          <Button
-                            key={value}
-                            label={value.replace(/_/g, ' ')}
-                            variant={formValues[field.key] === value ? 'primary' : 'outline'}
-                            fullWidth={false}
-                            style={styles.actionButton}
-                            onPress={() => setFormValues(current => ({ ...current, [field.key]: value }))}
-                          />
-                        ))}
-                      </View>
-                    </View>
-                  ) : module.name === 'AdminLease' && field.key === 'propertyCategory' ? (
-                    <View key={field.key}>
-                      <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
-                      <View style={styles.actionButtons}>
-                        <Button
-                          label="RESIDENTIAL"
-                          variant="primary"
-                          fullWidth={false}
-                          style={styles.actionButton}
-                          onPress={() => setFormValues(current => ({
-                            ...current,
-                            propertyCategory: 'RESIDENTIAL',
-                          }))}
-                        />
-                      </View>
-                    </View>
-                  ) : module.name === 'AdminLease' && field.key === 'propertyType' ? (
-                    <View key={field.key}>
-                      <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
-                      <View style={styles.actionButtons}>
-                        {['APARTMENT', 'VILLA', 'INDEPENDENT_HOUSE'].map(propertyType => (
-                          <Button
-                            key={propertyType}
-                            label={propertyType.replace(/_/g, ' ')}
-                            variant={String(formValues.propertyType ?? '').toUpperCase() === propertyType
-                              ? 'primary'
-                              : 'outline'}
-                            fullWidth={false}
-                            style={styles.actionButton}
-                            onPress={() => setFormValues(current => ({ ...current, propertyType, propertyCategory: 'RESIDENTIAL' }))}
-                          />
-                        ))}
-                      </View>
-                    </View>
-                  ) : module.name === 'AdminKyc' &&
-                    selectedAction === 'requestKyc' &&
-                    field.key === 'documentTypes' ? (
-                    <View key={field.key}>
-                      <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
-                      <View style={styles.kycDocTypeGrid}>
-                        {KYC_DOCUMENT_OPTIONS.map(option => {
-                          const selectedTypes = (formValues.documentTypes ?? '')
-                            .split(',')
-                            .map(value => value.trim())
-                            .filter(Boolean);
-                          const selected = selectedTypes.includes(option.value);
-                          return (
-                            <Pressable
-                              key={option.value}
-                              accessibilityRole="checkbox"
-                              accessibilityState={{ checked: selected }}
-                              onPress={() => setFormValues(current => {
-                                const currentTypes = (current.documentTypes ?? '')
-                                  .split(',')
-                                  .map(value => value.trim())
-                                  .filter(Boolean);
-                                const nextTypes = currentTypes.includes(option.value)
-                                  ? currentTypes.filter(value => value !== option.value)
-                                  : [...currentTypes, option.value];
-                                return { ...current, documentTypes: nextTypes.join(', ') };
-                              })}
-                              style={[
-                                styles.kycDocTypeOption,
-                                selected && styles.kycDocTypeOptionSelected,
-                              ]}>
-                              <View style={[styles.kycCheckbox, selected && styles.kycCheckboxSelected]}>
-                                {selected ? <AppText variant="caption" color={colors.white}>✓</AppText> : null}
-                              </View>
-                              <View style={styles.kycDocTypeCopy}>
-                                <AppText variant="label">{option.label}</AppText>
-                                <AppText variant="caption" color={colors.muted}>{option.description}</AppText>
-                              </View>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                      <AppText variant="caption" color={colors.muted}>
-                        Identity and address proof are required to proceed to Agreements.
-                      </AppText>
                     </View>
                   ) : (
-                    <TextField
-                      key={field.key}
-                      label={field.label}
-                      value={formValues[field.key] ?? ''}
-                      onChangeText={value => setFormValues(current => ({ ...current, [field.key]: value }))}
-                      multiline={field.multiline}
-                      pickerMode={
-                        field.pickerMode ||
-                        (!field.multiline &&
-                        !field.numeric &&
-                        (/available|date/i.test(field.key) || /date|available\s*(from|until)/i.test(field.label))
-                          ? 'date'
-                          : undefined)
-                      }
-                      keyboardType={field.numeric ? 'decimal-pad' : field.key === 'email' ? 'email-address' : 'default'}
-                      autoCapitalize={
-                        field.key.includes('email') ? 'none' :
-                          field.key === 'fullName' ? 'words' :
-                            field.key === 'role' ? 'characters' : 'sentences'
-                      }
-                      autoCorrect={false}
-                      secureTextEntry={['password', 'newPassword', 'confirmPassword'].includes(field.key)}
-                      placeholder={field.key === 'role' ? 'STAFF or PMS_ADMIN' : undefined}
-                      required={module.name === 'AdminStaff' &&
-                        ['fullName', 'email', 'role', 'password'].includes(field.key)}
-                    />
-                  ))
-                  : editorMode === 'action' ? null : (
-                    <AppText variant="caption" color={colors.muted}>
-                      No additional details are required.
-                    </AppText>
-                  )
+                    editorFields.length
+                      ? editorFields.map(field => field.boolean ? (
+                        <Button
+                          key={field.key}
+                          label={`${field.label}: ${formValues[field.key] === 'true' ? 'Yes' : 'No'}`}
+                          variant={formValues[field.key] === 'true' ? 'primary' : 'outline'}
+                          onPress={() => setFormValues(current => ({
+                            ...current,
+                            [field.key]: current[field.key] === 'true' ? 'false' : 'true',
+                          }))}
+                        />
+                      ) : selectedAction === 'assignStaff' && field.key === 'staffId' ? (
+                        <View key={field.key} style={{ gap: 6 }}>
+                          <AppText variant="caption" color={colors.ink} style={{ fontWeight: '700' }}>
+                            Select Staff Member <AppText variant="caption" color="#DC2626">*</AppText>
+                          </AppText>
+                          <Pressable
+                            onPress={() => setAssignStaffMenuOpen(open => !open)}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              borderWidth: 1.5,
+                              borderColor: assignStaffMenuOpen ? '#940106' : colors.border,
+                              borderRadius: 12,
+                              backgroundColor: colors.white,
+                              paddingHorizontal: 12,
+                              paddingVertical: 11,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Select Staff Member">
+                            <AppText
+                              variant="body"
+                              numberOfLines={1}
+                              color={formValues[field.key] ? colors.ink : colors.muted}
+                              style={{ flex: 1, marginRight: 8 }}>
+                              {(() => {
+                                const selected = interestStaffList.find(
+                                  s => String(s.id ?? s.staffId ?? '') === String(formValues[field.key] ?? ''),
+                                );
+                                if (!selected) return '-- Choose Staff Member --';
+                                const name = String(selected.fullName ?? selected.name ?? `Staff #${selected.id ?? selected.staffId}`);
+                                const role = String(selected.role ?? 'STAFF').toUpperCase();
+                                const email = String(selected.email ?? '');
+                                return email ? `${name} (${role}) - ${email}` : `${name} (${role})`;
+                              })()}
+                            </AppText>
+                            <Icon name={assignStaffMenuOpen ? 'chevronUp' : 'chevronDown'} size={16} color={colors.muted} />
+                          </Pressable>
+                          {assignStaffMenuOpen ? (
+                            <ScrollView
+                              nestedScrollEnabled
+                              style={{
+                                maxHeight: 240,
+                                borderWidth: 1,
+                                borderColor: colors.border,
+                                borderRadius: 12,
+                                backgroundColor: colors.white,
+                              }}>
+                              {interestStaffLoading ? (
+                                <View style={{ padding: 14, alignItems: 'center' }}>
+                                  <AppText variant="caption" color={colors.muted}>Loading staff...</AppText>
+                                </View>
+                              ) : interestStaffList.length === 0 ? (
+                                <AppText variant="caption" color={colors.muted} style={{ padding: 14, textAlign: 'center' }}>
+                                  No active staff members found.
+                                </AppText>
+                              ) : (
+                                interestStaffList.map((staff, idx) => {
+                                  const sid = String(staff.id ?? staff.staffId ?? '');
+                                  const name = String(staff.fullName ?? staff.name ?? `Staff #${sid}`);
+                                  const role = String(staff.role ?? 'STAFF').toUpperCase();
+                                  const email = String(staff.email ?? '');
+                                  const label = email ? `${name} (${role}) - ${email}` : `${name} (${role})`;
+                                  const isSelected = sid === String(formValues[field.key] ?? '');
+                                  return (
+                                    <Pressable
+                                      key={`assign-staff-opt-${sid}-${idx}`}
+                                      onPress={() => {
+                                        setFormValues(current => ({ ...current, [field.key]: sid }));
+                                        setAssignStaffMenuOpen(false);
+                                      }}
+                                      style={{
+                                        paddingHorizontal: 12,
+                                        paddingVertical: 11,
+                                        backgroundColor: isSelected ? '#1D4ED8' : colors.white,
+                                        borderBottomWidth: idx < interestStaffList.length - 1 ? 1 : 0,
+                                        borderBottomColor: '#F1F5F9',
+                                      }}
+                                      accessibilityRole="button">
+                                      <AppText
+                                        variant="body"
+                                        numberOfLines={1}
+                                        color={isSelected ? '#FFFFFF' : colors.ink}
+                                        style={{ fontWeight: isSelected ? '700' : '500', fontSize: 13.5 }}>
+                                        {label}
+                                      </AppText>
+                                    </Pressable>
+                                  );
+                                })
+                              )}
+                            </ScrollView>
+                          ) : null}
+                        </View>
+                      ) : module.name === 'AdminPayments' &&
+                        (field.key === 'paymentType' || field.key === 'paymentMode') ? (
+                        <View key={field.key}>
+                          <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
+                          <View style={styles.actionButtons}>
+                            {(field.key === 'paymentType'
+                              ? ['SECURITY_DEPOSIT', 'ADVANCE_RENT', 'FULL_SETTLEMENT']
+                              : ['BANK_TRANSFER', 'UPI', 'CHEQUE', 'CASH']
+                            ).map(value => (
+                              <Button
+                                key={value}
+                                label={value.replace(/_/g, ' ')}
+                                variant={formValues[field.key] === value ? 'primary' : 'outline'}
+                                fullWidth={false}
+                                style={styles.actionButton}
+                                onPress={() => setFormValues(current => ({ ...current, [field.key]: value }))}
+                              />
+                            ))}
+                          </View>
+                        </View>
+                      ) : module.name === 'AdminMoveIn' && field.key === 'inventoryInspection.status' ? (
+                        <View key={field.key}>
+                          <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
+                          <View style={styles.actionButtons}>
+                            {(['PASSED', 'WAIVED', 'CONDITIONAL'] as const).map(value => (
+                              <Button
+                                key={value}
+                                label={value.replace(/_/g, ' ')}
+                                variant={formValues[field.key] === value ? 'primary' : 'outline'}
+                                fullWidth={false}
+                                style={styles.actionButton}
+                                onPress={() => setFormValues(current => ({ ...current, [field.key]: value }))}
+                              />
+                            ))}
+                          </View>
+                        </View>
+                      ) : module.name === 'AdminStaff' && field.key === 'role' ? (
+                        <View key={field.key} style={{ gap: 6 }}>
+                          <AppText variant="caption" color="#334155" style={{ fontWeight: '700', fontSize: 12 }}>
+                            {field.label} <AppText color="#DC2626">*</AppText>
+                          </AppText>
+                          <View style={{
+                            borderWidth: 1.5,
+                            borderColor: staffRoleDropdownOpen ? '#7F1D1D' : '#CBD5E1',
+                            borderRadius: 12,
+                            backgroundColor: '#FFFFFF',
+                            overflow: 'hidden',
+                          }}>
+                            <Pressable
+                              onPress={() => setStaffRoleDropdownOpen(open => !open)}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                paddingHorizontal: 14,
+                                paddingVertical: 12,
+                                backgroundColor: staffRoleDropdownOpen ? '#FEF2F2' : '#FFFFFF',
+                                borderBottomWidth: staffRoleDropdownOpen ? 1 : 0,
+                                borderBottomColor: '#E2E8F0',
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Select staff role"
+                              accessibilityState={{ expanded: staffRoleDropdownOpen }}>
+                              <AppText
+                                variant="body"
+                                color={formValues[field.key] ? '#0F172A' : '#94A3B8'}
+                                style={{ fontWeight: formValues[field.key] ? '700' : '500', fontSize: 14 }}>
+                                {formValues[field.key]
+                                  ? formValues[field.key].replace(/_/g, ' ')
+                                  : 'Select role'}
+                              </AppText>
+                              <Icon
+                                name={staffRoleDropdownOpen ? 'chevronUp' : 'chevronDown'}
+                                size={18}
+                                color={staffRoleDropdownOpen ? '#7F1D1D' : '#64748B'}
+                              />
+                            </Pressable>
+                            {staffRoleDropdownOpen ? ([
+                              { value: 'ADMIN', label: 'Admin' },
+                              { value: 'COMPANY_REAL_ESTATE_AGENT', label: 'Real Estate Agent' },
+                              { value: 'COMPANY_FIELD_OFFICER', label: 'Field Officer' },
+                              { value: 'SUPER_ADMIN', label: 'Super Admin' },
+                              { value: 'COMPANY_COMPLIANCE_OFFICER', label: 'Compliance Officer' },
+                              { value: 'FREELANCER', label: 'Freelancer' },
+                              { value: 'PROPERTY_MANAGER', label: 'Property Manager' },
+                            ] as const).map((roleOption, idx, arr) => {
+                              const selected = formValues[field.key] === roleOption.value;
+                              return (
+                                <Pressable
+                                  key={roleOption.value}
+                                  onPress={() => {
+                                    setFormValues(current => ({ ...current, [field.key]: roleOption.value }));
+                                    setStaffRoleDropdownOpen(false);
+                                  }}
+                                  style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    paddingHorizontal: 14,
+                                    paddingVertical: 12,
+                                    backgroundColor: selected ? '#FEF2F2' : '#FFFFFF',
+                                    borderBottomWidth: idx === arr.length - 1 ? 0 : 1,
+                                    borderBottomColor: '#F1F5F9',
+                                  }}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected }}>
+                                  <View>
+                                    <AppText
+                                      variant="body"
+                                      color={selected ? '#7F1D1D' : '#0F172A'}
+                                      style={{ fontSize: 13, fontWeight: selected ? '700' : '600' }}>
+                                      {roleOption.label}
+                                    </AppText>
+                                    <AppText variant="caption" color="#64748B" style={{ fontSize: 10 }}>
+                                      {roleOption.value}
+                                    </AppText>
+                                  </View>
+                                  {selected ? <Icon name="check" size={16} color="#7F1D1D" /> : null}
+                                </Pressable>
+                              );
+                            }) : null}
+                          </View>
+                        </View>
+                      ) : module.name === 'AdminLease' && field.key === 'propertyCategory' ? (
+                        <View key={field.key}>
+                          <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
+                          <View style={styles.actionButtons}>
+                            <Button
+                              label="RESIDENTIAL"
+                              variant="primary"
+                              fullWidth={false}
+                              style={styles.actionButton}
+                              onPress={() => setFormValues(current => ({
+                                ...current,
+                                propertyCategory: 'RESIDENTIAL',
+                              }))}
+                            />
+                          </View>
+                        </View>
+                      ) : module.name === 'AdminLease' && field.key === 'propertyType' ? (
+                        <View key={field.key}>
+                          <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
+                          <View style={styles.actionButtons}>
+                            {['APARTMENT', 'VILLA', 'INDEPENDENT_HOUSE'].map(propertyType => (
+                              <Button
+                                key={propertyType}
+                                label={propertyType.replace(/_/g, ' ')}
+                                variant={String(formValues.propertyType ?? '').toUpperCase() === propertyType
+                                  ? 'primary'
+                                  : 'outline'}
+                                fullWidth={false}
+                                style={styles.actionButton}
+                                onPress={() => setFormValues(current => ({ ...current, propertyType, propertyCategory: 'RESIDENTIAL' }))}
+                              />
+                            ))}
+                          </View>
+                        </View>
+                      ) : module.name === 'AdminKyc' &&
+                        selectedAction === 'requestKyc' &&
+                        field.key === 'documentTypes' ? (
+                        <View key={field.key}>
+                          <AppText variant="caption" color={colors.muted}>{field.label}</AppText>
+                          <View style={styles.kycDocTypeGrid}>
+                            {KYC_DOCUMENT_OPTIONS.map(option => {
+                              const selectedTypes = (formValues.documentTypes ?? '')
+                                .split(',')
+                                .map(value => value.trim())
+                                .filter(Boolean);
+                              const selected = selectedTypes.includes(option.value);
+                              return (
+                                <Pressable
+                                  key={option.value}
+                                  accessibilityRole="checkbox"
+                                  accessibilityState={{ checked: selected }}
+                                  onPress={() => setFormValues(current => {
+                                    const currentTypes = (current.documentTypes ?? '')
+                                      .split(',')
+                                      .map(value => value.trim())
+                                      .filter(Boolean);
+                                    const nextTypes = currentTypes.includes(option.value)
+                                      ? currentTypes.filter(value => value !== option.value)
+                                      : [...currentTypes, option.value];
+                                    return { ...current, documentTypes: nextTypes.join(', ') };
+                                  })}
+                                  style={[
+                                    styles.kycDocTypeOption,
+                                    selected && styles.kycDocTypeOptionSelected,
+                                  ]}>
+                                  <View style={[styles.kycCheckbox, selected && styles.kycCheckboxSelected]}>
+                                    {selected ? <AppText variant="caption" color={colors.white}>✓</AppText> : null}
+                                  </View>
+                                  <View style={styles.kycDocTypeCopy}>
+                                    <AppText variant="label">{option.label}</AppText>
+                                    <AppText variant="caption" color={colors.muted}>{option.description}</AppText>
+                                  </View>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                          <AppText variant="caption" color={colors.muted}>
+                            Identity and address proof are required to proceed to Agreements.
+                          </AppText>
+                        </View>
+                      ) : (
+                        <TextField
+                          key={field.key}
+                          label={field.label}
+                          value={formValues[field.key] ?? ''}
+                          onChangeText={value => setFormValues(current => ({ ...current, [field.key]: value }))}
+                          multiline={field.multiline}
+                          pickerMode={
+                            field.pickerMode ||
+                            (!field.multiline &&
+                              !field.numeric &&
+                              (/available|date/i.test(field.key) || /date|available\s*(from|until)/i.test(field.label))
+                              ? 'date'
+                              : undefined)
+                          }
+                          keyboardType={field.numeric ? 'decimal-pad' : field.key === 'email' ? 'email-address' : 'default'}
+                          autoCapitalize={
+                            field.key.includes('email') ? 'none' :
+                              field.key === 'fullName' ? 'words' :
+                                field.key === 'role' ? 'characters' : 'sentences'
+                          }
+                          autoCorrect={false}
+                          secureTextEntry={['password', 'newPassword', 'confirmPassword'].includes(field.key) && !staffPasswordVisible}
+                          placeholder={field.key === 'role' ? 'Select role' : undefined}
+                          required={module.name === 'AdminStaff' &&
+                            ['fullName', 'email', 'role', 'password'].includes(field.key)}
+                        />
+                      ))
+                      : editorMode === 'action' ? null : (
+                        <AppText variant="caption" color={colors.muted}>
+                          No additional details are required.
+                        </AppText>
+                      )
                   )}
                 </>
               )}
@@ -12263,9 +13711,9 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                       ? 'Delete permanently'
                       : selectedAction === 'requestKyc'
                         ? 'Send KYC Request'
-                      : module.name === 'AdminMoveIn' && selectedAction === 'completeMoveIn'
-                        ? 'Confirm & Complete Handover'
-                      : ACTIONS[module.name]?.find(item => item.action === selectedAction)?.label ?? 'Confirm'
+                        : module.name === 'AdminMoveIn' && selectedAction === 'completeMoveIn'
+                          ? 'Confirm & Complete Handover'
+                          : ACTIONS[module.name]?.find(item => item.action === selectedAction)?.label ?? 'Confirm'
                     : editorMode === 'create'
                       ? module.name === 'AdminInvitations'
                         ? 'Send Invitation'
@@ -12300,7 +13748,10 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         onRequestClose={() => setTrackerCaseRecord(null)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              contentContainerStyle={{ paddingBottom: 140 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#7F1D1D', alignItems: 'center', justifyContent: 'center' }}>
@@ -12761,268 +14212,363 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                 </>
               ) : (
                 <>
-                <View style={styles.agreementManagerHeader}>
-                  <View style={styles.agreementManagerAvatar}>
-                    <Icon name="edit" size={24} color={colors.white} />
-                  </View>
-                  <View style={styles.agreementManagerIdentity}>
-                    <AppText variant="caption" color={pmsAdminColors.primary}>
-                      MANAGE AGREEMENTS
-                    </AppText>
-                    <AppText variant="h3" numberOfLines={1}>
-                      {getDisplayValue(agreementManagerRecord, [
-                        'tenantName',
-                        'applicantName',
-                        'customerName',
-                        'fullName',
-                      ]) ?? getRecordTitle(agreementManagerRecord)}
-                    </AppText>
-                    <View style={styles.agreementManagerBadges}>
-                      <View style={styles.agreementCaseBadge}>
-                        <AppText variant="caption" color={pmsAdminColors.primary}>
-                          Case #{String(getRecordId(agreementManagerRecord) ?? '—')}
-                        </AppText>
-                      </View>
-                      <View style={styles.agreementStageBadge}>
-                        <AppText variant="caption" color={colors.body}>
-                          {getOnboardingStage(agreementManagerRecord).replace(/_/g, ' ')}
-                        </AppText>
-                      </View>
-                      <View style={styles.agreementStageBadge}>
-                        <AppText variant="caption" color={pmsAdminColors.primary} style={{ fontWeight: '700' }}>
-                          {resolveOnboardingPropType(agreementManagerRecord, propertyLookupById)}
-                        </AppText>
-                      </View>
+                  <View style={styles.agreementManagerHeader}>
+                    <View style={styles.agreementManagerAvatar}>
+                      <Icon name="edit" size={24} color={colors.white} />
                     </View>
-                    <AppText variant="caption" color={colors.muted}>
-                      {[
-                        `Property: ${getDisplayValue(agreementManagerRecord, ['propertyTitle', 'propertyName']) ?? `Property #${getDisplayValue(agreementManagerRecord, ['propertyId']) ?? '—'}`}`,
-                        `Phone: ${getDisplayValue(agreementManagerRecord, ['mobileNumber', 'phone', 'phoneNumber']) ?? '—'}`,
-                        `Email: ${getDisplayValue(agreementManagerRecord, ['emailAddress', 'email']) ?? '—'}`,
-                      ].join('  ·  ')}
-                    </AppText>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Close agreement manager"
-                    onPress={() => setAgreementManagerOpen(false)}
-                    style={styles.agreementManagerClose}>
-                    <Icon name="x" size={20} color={colors.muted} />
-                  </Pressable>
-                </View>
-                <View style={styles.agreementManagerDivider} />
-                <View style={styles.agreementManagerToolbar}>
-                  <AppText variant="label" color={colors.body}>
-                    Drafted Agreements ({workflowRecords.length})
-                  </AppText>
-                  <View style={styles.agreementManagerActions}>
-                    {canManageAgreements ? (
-                      <Button
-                        label="+ New Agreement"
-                        fullWidth={false}
-                        onPress={() => {
-                          if (agreementManagerRecord) openAgreementEditor(agreementManagerRecord);
-                        }}
-                      />
-                    ) : null}
-                    <Button
-                      label="Payments"
-                      variant="outline"
-                      fullWidth={false}
-                      disabled={!agreementProcessComplete}
-                      onPress={() => navigation.navigate('AdminPayments')}
-                    />
-                  </View>
-                </View>
-                <ScrollView
-                  style={styles.agreementManagerList}
-                  keyboardShouldPersistTaps="handled">
-                  {agreementManagerError ? (
-                    <View style={styles.agreementManagerEmpty}>
-                      <AppText variant="label" color={colors.error}>{agreementManagerError}</AppText>
-                      <Button
-                        label={agreementManagerLoading ? 'Loading…' : 'Retry'}
-                        variant="outline"
-                        fullWidth={false}
-                        style={styles.actionButton}
-                        disabled={agreementManagerLoading}
-                        onPress={() => {
-                          if (agreementManagerRecord) openAgreementManager(agreementManagerRecord);
-                        }}
-                      />
+                    <View style={styles.agreementManagerIdentity}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <AppText variant="h3" numberOfLines={1} style={{ fontWeight: '800', color: '#0F172A' }}>
+                          {getDisplayValue(agreementManagerRecord, [
+                            'tenantName',
+                            'applicantName',
+                            'customerName',
+                            'fullName',
+                          ]) ?? getRecordTitle(agreementManagerRecord)}
+                        </AppText>
+                        <View style={{ backgroundColor: '#EEF2FF', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 }}>
+                          <AppText variant="caption" color="#4338CA" style={{ fontWeight: '700', fontSize: 11 }}>
+                            Case #{String(getRecordId(agreementManagerRecord) ?? '—')}
+                          </AppText>
+                        </View>
+                        <View style={{ backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#BBF7D0', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 }}>
+                          <AppText variant="caption" color="#15803D" style={{ fontWeight: '700', fontSize: 11 }}>
+                            • {getOnboardingStage(agreementManagerRecord).replace(/_/g, ' ')}
+                          </AppText>
+                        </View>
+                      </View>
+                      <AppText variant="caption" color="#64748B" style={{ marginTop: 2, fontSize: 12 }}>
+                        {[
+                          `Property: ${getDisplayValue(agreementManagerRecord, ['propertyTitle', 'propertyName']) ?? `Property #${getDisplayValue(agreementManagerRecord, ['propertyId']) ?? '—'}`}`,
+                          `Phone: ${getDisplayValue(agreementManagerRecord, ['mobileNumber', 'phone', 'phoneNumber', 'userPhone', 'tenantPhone']) ?? '—'}`,
+                          `Email: ${getDisplayValue(agreementManagerRecord, ['emailAddress', 'email', 'userEmail', 'tenantEmail']) ?? '—'}`,
+                        ].join('  •  ')}
+                      </AppText>
                     </View>
-                  ) : agreementManagerLoading ? (
-                    <LoadingView label="Loading agreements…" />
-                  ) : workflowRecords.length === 0 ? (
-                    <View style={styles.agreementManagerEmpty}>
-                      <Icon name="edit" size={38} color={colors.muted} />
-                      <AppText variant="h3" color={colors.ink}>
-                        No agreements drafted yet for Case #{String(getRecordId(agreementManagerRecord) ?? '—')}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Close agreement manager"
+                      onPress={() => setAgreementManagerOpen(false)}
+                      style={styles.agreementManagerClose}>
+                      <Icon name="x" size={20} color="#64748B" />
+                    </Pressable>
+                  </View>
+                  <View style={styles.agreementManagerDivider} />
+                  <View style={[styles.agreementManagerToolbar, { alignItems: 'center' }]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Icon name="fileText" size={16} color="#4338CA" />
+                      <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>
+                        Drafted Agreements ({workflowRecords.length})
                       </AppText>
-                      <AppText variant="caption" color={colors.muted} align="center">
-                        Create and upload an agreement PDF for this tenant.
-                      </AppText>
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       {canManageAgreements ? (
-                        <Button
-                          label="Create First Agreement"
-                          fullWidth={false}
+                        <Pressable
                           onPress={() => {
                             if (agreementManagerRecord) openAgreementEditor(agreementManagerRecord);
                           }}
-                        />
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            backgroundColor: '#7F1D1D',
+                            paddingHorizontal: 12,
+                            paddingVertical: 7,
+                            borderRadius: 999,
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel="New Agreement">
+                          <Icon name="plusCircle" size={14} color="#FFFFFF" />
+                          <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 12 }}>
+                            + New Agreement
+                          </AppText>
+                        </Pressable>
                       ) : null}
-                    </View>
-                  ) : workflowRecords.map((item, itemIndex) => {
-                    const itemId = item.id ?? item.agreementId;
-                    const onboardingId = getRecordId(agreementManagerRecord);
-                    const status = getTenantAgreementStatus(item);
-                    const historyKey = `${String(onboardingId)}:${String(itemId)}`;
-                    return (
-                      <View key={String(itemId ?? itemIndex)} style={styles.agreementManagerItem}>
-                        <View style={styles.agreementManagerItemHeader}>
-                          <View style={styles.agreementManagerItemCopy}>
-                            <AppText variant="label">{getRecordTitle(item)}</AppText>
-                            {getRecordSubtitle(item) ? (
-                              <AppText variant="caption" color={colors.muted}>
-                                {getRecordSubtitle(item)}
-                              </AppText>
-                            ) : null}
-                          </View>
-                          <View style={[
-                            styles.agreementStatusBadge,
-                            { backgroundColor: getKycStatusColors(status).backgroundColor },
-                          ]}>
-                            <AppText variant="caption" color={getKycStatusColors(status).color}>
-                              {status.replace(/_/g, ' ') || 'STATUS UNAVAILABLE'}
-                            </AppText>
-                          </View>
-                        </View>
-                        <AppText variant="caption" color={colors.muted}>
-                          {getAgreementStatusGuidance(status)}
+                      <Pressable
+                        disabled={!agreementProcessComplete}
+                        onPress={() => navigation.navigate('AdminPayments')}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          backgroundColor: agreementProcessComplete ? '#ECFDF5' : '#F1F5F9',
+                          borderWidth: 1,
+                          borderColor: agreementProcessComplete ? '#BBF7D0' : '#E2E8F0',
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          opacity: agreementProcessComplete ? 1 : 0.6,
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Payments">
+                        <Icon name="creditCard" size={13} color={agreementProcessComplete ? '#15803D' : '#64748B'} />
+                        <AppText variant="caption" color={agreementProcessComplete ? '#15803D' : '#64748B'} style={{ fontWeight: '700', fontSize: 12 }}>
+                          Payments →
                         </AppText>
-                        <View style={styles.actionButtons}>
-                          {canManageAgreements ? (
-                            <>
-                              <Button
-                                label="Edit"
-                                variant="ghost"
-                                fullWidth={false}
-                                style={styles.actionButton}
+                      </Pressable>
+                    </View>
+                  </View>
+                  <ScrollView
+                    style={styles.agreementManagerList}
+                    keyboardShouldPersistTaps="handled">
+                    {agreementManagerError ? (
+                      <View style={styles.agreementManagerEmpty}>
+                        <AppText variant="label" color={colors.error}>{agreementManagerError}</AppText>
+                        <Button
+                          label={agreementManagerLoading ? 'Loading…' : 'Retry'}
+                          variant="outline"
+                          fullWidth={false}
+                          style={styles.actionButton}
+                          disabled={agreementManagerLoading}
+                          onPress={() => {
+                            if (agreementManagerRecord) openAgreementManager(agreementManagerRecord);
+                          }}
+                        />
+                      </View>
+                    ) : agreementManagerLoading ? (
+                      <LoadingView label="Loading agreements…" />
+                    ) : workflowRecords.length === 0 ? (
+                      <View style={styles.agreementManagerEmpty}>
+                        <Icon name="edit" size={38} color={colors.muted} />
+                        <AppText variant="h3" color={colors.ink}>
+                          No agreements drafted yet for Case #{String(getRecordId(agreementManagerRecord) ?? '—')}
+                        </AppText>
+                        <AppText variant="caption" color={colors.muted} align="center">
+                          Create and upload an agreement PDF for this tenant.
+                        </AppText>
+                        {canManageAgreements ? (
+                          <Button
+                            label="Create First Agreement"
+                            fullWidth={false}
+                            onPress={() => {
+                              if (agreementManagerRecord) openAgreementEditor(agreementManagerRecord);
+                            }}
+                          />
+                        ) : null}
+                      </View>
+                    ) : workflowRecords.map((item, itemIndex) => {
+                      const itemId = item.id ?? item.agreementId;
+                      const onboardingId = getRecordId(agreementManagerRecord);
+                      const status = getTenantAgreementStatus(item);
+                      const statusTone = getKycStatusColors(status);
+                      const historyKey = `${String(onboardingId)}:${String(itemId)}`;
+                      const agreementType = getDisplayValue(item, ['agreementType', 'type', 'documentType']);
+                      const prepDate = getDisplayValue(item, ['preparedDate', 'prepDate']);
+                      const printDate = getDisplayValue(item, ['printedDate', 'printDate']);
+                      const signDate = getDisplayValue(item, ['signingDate', 'signDate']);
+                      const notesText = getDisplayValue(item, ['notes', 'instructions', 'remarks']) ?? getAgreementStatusGuidance(status);
+                      const canDownload = [
+                        'USER_DRAFT',
+                        'SUBMITTED',
+                        'CORRECTION_REQUIRED',
+                        'REJECTED',
+                        'VERIFIED',
+                        'ACKNOWLEDGED',
+                      ].includes(status) && onboardingId !== undefined;
+                      return (
+                        <View
+                          key={String(itemId ?? itemIndex)}
+                          style={{
+                            backgroundColor: '#FFFFFF',
+                            borderRadius: 12,
+                            borderWidth: 1,
+                            borderColor: '#E2E8F0',
+                            padding: 12,
+                            gap: 8,
+                            marginBottom: 10,
+                          }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                            <View style={{ flex: 1, gap: 3 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                <AppText variant="caption" color="#0F172A" style={{ fontWeight: '800', fontSize: 12 }}>
+                                  #{String(itemId ?? '—')}
+                                </AppText>
+                                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', fontSize: 14 }}>
+                                  {getRecordTitle(item)}
+                                </AppText>
+                                {agreementType ? (
+                                  <View style={{ backgroundColor: '#EEF2FF', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 }}>
+                                    <AppText variant="caption" color="#4338CA" style={{ fontWeight: '700', fontSize: 10 }}>
+                                      {agreementType}
+                                    </AppText>
+                                  </View>
+                                ) : null}
+                              </View>
+                              {getRecordSubtitle(item) ? (
+                                <AppText variant="caption" color="#64748B" style={{ fontSize: 12 }}>
+                                  {getRecordSubtitle(item)}
+                                </AppText>
+                              ) : null}
+                            </View>
+                            <View style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                              backgroundColor: statusTone.backgroundColor,
+                              borderWidth: 1,
+                              borderColor: statusTone.color,
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 999,
+                            }}>
+                              <Icon name="checkCircle" size={12} color={statusTone.color} />
+                              <AppText variant="caption" color={statusTone.color} style={{ fontWeight: '700', fontSize: 10 }}>
+                                {status.replace(/_/g, ' ') || 'STATUS'}
+                              </AppText>
+                            </View>
+                          </View>
+
+                          {(prepDate || printDate || signDate) ? (
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                              {prepDate ? (
+                                <AppText variant="caption" color="#475569" style={{ fontSize: 11 }}>
+                                  Prep: <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700', fontSize: 11 }}>{prepDate}</AppText>
+                                </AppText>
+                              ) : null}
+                              {printDate ? (
+                                <AppText variant="caption" color="#475569" style={{ fontSize: 11 }}>
+                                  Print: <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700', fontSize: 11 }}>{printDate}</AppText>
+                                </AppText>
+                              ) : null}
+                              {signDate ? (
+                                <AppText variant="caption" color="#475569" style={{ fontSize: 11 }}>
+                                  Sign: <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700', fontSize: 11 }}>{signDate}</AppText>
+                                </AppText>
+                              ) : null}
+                            </View>
+                          ) : null}
+
+                          {notesText ? (
+                            <AppText variant="caption" color="#64748B" numberOfLines={2} style={{ fontSize: 12 }}>
+                              {notesText}
+                            </AppText>
+                          ) : null}
+
+                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                            {canDownload ? (
+                              <Pressable
+                                onPress={() => downloadTenantAgreement(onboardingId, item)}
+                                style={{ width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Download tenant document">
+                                <Icon name="externalLink" size={14} color="#475569" />
+                              </Pressable>
+                            ) : null}
+                            {canManageAgreements && status !== 'ACKNOWLEDGED' && onboardingId !== undefined && (typeof itemId === 'string' || typeof itemId === 'number') ? (
+                              <Pressable
+                                disabled={reviewSaving}
+                                onPress={() => verifyAndAcknowledgeAgreement(onboardingId, item)}
+                                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 32, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#7F1D1D', opacity: reviewSaving ? 0.6 : 1 }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Review agreement">
+                                <Icon name="shield" size={13} color="#FFFFFF" />
+                                <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 12 }}>
+                                  {reviewSaving ? 'Processing…' : 'Review'}
+                                </AppText>
+                              </Pressable>
+                            ) : null}
+                            {onboardingId !== undefined && (typeof itemId === 'string' || typeof itemId === 'number') ? (
+                              <Pressable
+                                disabled={agreementHistoryLoading}
+                                onPress={() => loadAgreementHistory(onboardingId, itemId)}
+                                style={{ width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: expandedAgreementHistoryId === historyKey ? '#7F1D1D' : '#E2E8F0', backgroundColor: expandedAgreementHistoryId === historyKey ? '#FEF2F2' : '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Agreement history">
+                                <Icon name="clock" size={14} color={expandedAgreementHistoryId === historyKey ? '#7F1D1D' : '#475569'} />
+                              </Pressable>
+                            ) : null}
+                            {canManageAgreements ? (
+                              <Pressable
                                 onPress={() => {
                                   if (agreementManagerRecord) openAgreementEditor(agreementManagerRecord, item);
                                 }}
-                              />
-                              {status !== 'ACKNOWLEDGED' &&
-                                onboardingId !== undefined &&
-                                (typeof itemId === 'string' || typeof itemId === 'number') ? (
-                                <Button
-                                  label={reviewSaving ? 'Processing…' : 'Verify & Acknowledge'}
-                                  variant="primary"
-                                  fullWidth={false}
-                                  style={styles.actionButton}
-                                  disabled={reviewSaving}
-                                  onPress={() => verifyAndAcknowledgeAgreement(onboardingId, item)}
-                                />
-                              ) : null}
-                              {typeof itemId === 'string' || typeof itemId === 'number' ? (
-                                <Button
-                                  label="Delete"
-                                  variant="outline"
-                                  fullWidth={false}
-                                  style={styles.actionButton}
-                                  onPress={() => {
-                                    if (onboardingId !== undefined) requestDeleteAgreement(onboardingId, itemId);
-                                  }}
-                                />
-                              ) : null}
-                            </>
-                          ) : null}
-                          {[
-                            'USER_DRAFT',
-                            'SUBMITTED',
-                            'CORRECTION_REQUIRED',
-                            'REJECTED',
-                            'VERIFIED',
-                            'ACKNOWLEDGED',
-                          ].includes(status) && onboardingId !== undefined ? (
-                            <Button
-                              label="Download tenant document"
-                              variant="outline"
-                              fullWidth={false}
-                              style={styles.actionButton}
-                              onPress={() => downloadTenantAgreement(onboardingId, item)}
-                            />
-                          ) : null}
-                          {onboardingId !== undefined &&
-                            (typeof itemId === 'string' || typeof itemId === 'number') ? (
+                                style={{ width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Edit agreement">
+                                <Icon name="edit" size={14} color="#475569" />
+                              </Pressable>
+                            ) : null}
+                            {canManageAgreements && (typeof itemId === 'string' || typeof itemId === 'number') ? (
+                              <Pressable
+                                onPress={() => {
+                                  if (onboardingId !== undefined) requestDeleteAgreement(onboardingId, itemId);
+                                }}
+                                style={{ width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#FECACA', backgroundColor: '#FEF2F2', alignItems: 'center', justifyContent: 'center' }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Delete agreement">
+                                <Icon name="trash" size={14} color="#DC2626" />
+                              </Pressable>
+                            ) : null}
+                          </View>
+
+                          {status === 'SUBMITTED' && (typeof itemId === 'string' || typeof itemId === 'number') && onboardingId !== undefined ? (
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 4 }}>
                               <Button
-                                label={expandedAgreementHistoryId === historyKey ? 'Hide history' : 'Agreement history'}
-                                variant="ghost"
+                                label="Mark verified"
                                 fullWidth={false}
                                 style={styles.actionButton}
-                                disabled={agreementHistoryLoading}
-                                onPress={() => loadAgreementHistory(onboardingId, itemId)}
+                                disabled={reviewSaving}
+                                onPress={() => reviewWorkflowRecord(onboardingId, item, 'VERIFIED')}
                               />
-                            ) : null}
-                          {status === 'SUBMITTED' &&
-                            (typeof itemId === 'string' || typeof itemId === 'number') ? (
-                              <>
-                                <Button
-                                  label="Mark verified"
-                                  fullWidth={false}
-                                  style={styles.actionButton}
-                                  disabled={reviewSaving}
-                                  onPress={() => reviewWorkflowRecord(onboardingId, item, 'VERIFIED')}
-                                />
-                                <Button
-                                  label="Correction required"
-                                  variant="outline"
-                                  fullWidth={false}
-                                  style={styles.actionButton}
-                                  disabled={reviewSaving}
-                                  onPress={() => reviewWorkflowRecord(onboardingId, item, 'CORRECTION_REQUIRED')}
-                                />
-                                <Button
-                                  label="Reject"
-                                  variant="outline"
-                                  fullWidth={false}
-                                  style={styles.actionButton}
-                                  disabled={reviewSaving}
-                                  onPress={() => reviewWorkflowRecord(onboardingId, item, 'REJECTED')}
-                                />
-                              </>
-                            ) : null}
+                              <Button
+                                label="Correction required"
+                                variant="outline"
+                                fullWidth={false}
+                                style={styles.actionButton}
+                                disabled={reviewSaving}
+                                onPress={() => reviewWorkflowRecord(onboardingId, item, 'CORRECTION_REQUIRED')}
+                              />
+                              <Button
+                                label="Reject"
+                                variant="outline"
+                                fullWidth={false}
+                                style={styles.actionButton}
+                                disabled={reviewSaving}
+                                onPress={() => reviewWorkflowRecord(onboardingId, item, 'REJECTED')}
+                              />
+                            </View>
+                          ) : null}
+
+                          {expandedAgreementHistoryId === historyKey ? (
+                            <View style={styles.agreementHistoryPanel}>
+                              {agreementHistoryError ? (
+                                <AppText variant="caption" color={colors.error}>
+                                  {agreementHistoryError}
+                                </AppText>
+                              ) : agreementHistoryLoading ? (
+                                <LoadingView label="Loading agreement history…" />
+                              ) : (
+                                renderAuditTimeline(agreementHistoryRecords)
+                              )}
+                            </View>
+                          ) : null}
                         </View>
-                        {expandedAgreementHistoryId === historyKey ? (
-                          <View style={styles.agreementHistoryPanel}>
-                            {agreementHistoryError ? (
-                              <AppText variant="caption" color={colors.error}>
-                                {agreementHistoryError}
-                              </AppText>
-                            ) : agreementHistoryLoading ? (
-                              <LoadingView label="Loading agreement history…" />
-                            ) : (
-                              renderAuditTimeline(agreementHistoryRecords)
-                            )}
-                          </View>
-                        ) : null}
-                      </View>
-                    );
-                  })}
-                </ScrollView>
-                <View style={styles.agreementManagerFooter}>
-                  <AppText variant="caption" color={colors.muted}>
-                    {workflowRecords.length} agreement(s) on file
-                  </AppText>
-                  <Button
-                    label="Close"
-                    variant="outline"
-                    fullWidth={false}
-                    onPress={() => setAgreementManagerOpen(false)}
-                  />
-                </View>
-              </>
-            )) : null}
+                      );
+                    })}
+                  </ScrollView>
+                  <View style={styles.agreementManagerFooter}>
+                    <AppText variant="caption" color="#64748B">
+                      {workflowRecords.length} agreement(s) on file
+                    </AppText>
+                    <Pressable
+                      onPress={() => setAgreementManagerOpen(false)}
+                      style={{
+                        paddingHorizontal: 16,
+                        paddingVertical: 7,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                        backgroundColor: '#F8FAFC',
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close">
+                      <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
+                        Close
+                      </AppText>
+                    </Pressable>
+                  </View>
+                </>
+              )) : null}
           </View>
         </KeyboardAvoidingView>
         <GlobalAlertModal useOverlay />
@@ -13036,7 +14582,10 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         }}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, styles.paymentDialogModal]}>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              contentContainerStyle={{ paddingBottom: 140 }}>
               <AppText variant="h2" style={styles.modalTitle}>
                 {paymentDialog === 'overdue'
                   ? 'Overdue Rent Payments'
@@ -13659,26 +15208,26 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
               {paymentDialog !== null &&
                 paymentDialog !== 'details' &&
                 paymentDialog !== 'overdue' ? (
-                  <Button
-                    label={paymentSaving
-                      ? 'Saving…'
-                      : paymentDialog === 'deposit' ? 'Save Deposit Plan'
-                        : paymentDialog === 'cash' ? 'Record Cash'
-                          : paymentDialog === 'settlement' ? 'Record Settlement'
-                            : 'Save Configuration'}
-                    fullWidth={false}
-                    loading={paymentSaving}
-                    disabled={
-                      paymentSaving ||
-                      (paymentDialog === 'cash' && (
-                        cashPaymentEntries.length === 0 ||
-                        !paymentForm.entryId.trim() ||
-                        !paymentForm.receiptReference.trim()
-                      ))
-                    }
-                    onPress={() => { submitPaymentAction(); }}
-                  />
-                ) : null}
+                <Button
+                  label={paymentSaving
+                    ? 'Saving…'
+                    : paymentDialog === 'deposit' ? 'Save Deposit Plan'
+                      : paymentDialog === 'cash' ? 'Record Cash'
+                        : paymentDialog === 'settlement' ? 'Record Settlement'
+                          : 'Save Configuration'}
+                  fullWidth={false}
+                  loading={paymentSaving}
+                  disabled={
+                    paymentSaving ||
+                    (paymentDialog === 'cash' && (
+                      cashPaymentEntries.length === 0 ||
+                      !paymentForm.entryId.trim() ||
+                      !paymentForm.receiptReference.trim()
+                    ))
+                  }
+                  onPress={() => { submitPaymentAction(); }}
+                />
+              ) : null}
             </View>
           </View>
         </View>
@@ -16251,7 +17800,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     color: '#334155',
-  }, 
+  },
   auditNoteBox: {
     backgroundColor: '#FFFFFF',
     borderLeftWidth: 3,

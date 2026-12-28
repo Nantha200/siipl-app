@@ -6,6 +6,7 @@ import { colors } from '../theme';
 import type { RootScreenName, RootStackParamList } from '../types/navigation';
 import { restorePersistedSession, sessionStore } from '../api/auth';
 import { getRoleLandingRoute, normalizeUserRole } from '../utils/pmsAccess';
+import { hasCompletedOnboarding } from '../utils/onboardingStorage';
 import { headerOptions } from './options';
 import { SCREENS } from './routes';
 import { TabNavigator } from './TabNavigator';
@@ -113,16 +114,47 @@ export function RootNavigator() {
           key={name}
           name={name}
           component={SCREENS[name].component}
-          options={({ route }) => ({
-            headerShown: name !== 'Onboarding' && name !== 'Legal',
-            title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
-          })}
+          options={({ route }) => {
+            const isNavyHeader = name === 'Enquiry' || name === 'MyVisits' || name === 'RentDetail';
+            return {
+              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit',
+              title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
+              ...(isNavyHeader
+                ? {
+                    headerStyle: { backgroundColor: '#17365D' },
+                    headerTintColor: '#FFFFFF',
+                    headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' as const },
+                    headerShadowVisible: false,
+                  }
+                : {}),
+            };
+          }}
         />
       )),
     [],
   );
 
-  if (!isRestored) {
+  const [onboardingChecked, setOnboardingChecked] = React.useState(false);
+  const [onboardingDone, setOnboardingDone] = React.useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    hasCompletedOnboarding()
+      .then(done => {
+        if (active) {
+          setOnboardingDone(done);
+          setOnboardingChecked(true);
+        }
+      })
+      .catch(() => {
+        if (active) setOnboardingChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!isRestored || (!session && !onboardingChecked)) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.pageBg, justifyContent: 'center', alignItems: 'center' }}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -133,6 +165,8 @@ export function RootNavigator() {
   const normalizedRole = normalizeUserRole(session?.user);
   const initialRoute = session
     ? getRoleLandingRoute(normalizedRole).name
+    : onboardingDone
+    ? 'AuthPortal'
     : 'Onboarding';
 
   return (

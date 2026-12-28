@@ -91,6 +91,7 @@ export function visitMatchesStatusFilter(status: string, filter: string): boolea
   const normalizedStatus = status.toUpperCase().replace(/[\s-]+/g, '_');
   if (filter === 'ALL') return true;
   if (filter === 'REQUESTED') return ['REQUESTED', 'PENDING'].includes(normalizedStatus);
+  if (filter === 'RESCHEDULED') return normalizedStatus.includes('RESCHED');
   return normalizedStatus === filter;
 }
 

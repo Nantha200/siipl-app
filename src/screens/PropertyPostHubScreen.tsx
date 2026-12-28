@@ -24,6 +24,10 @@ export function PropertyPostHubScreen() {
       nav.navigate('AuthPortal', { role: 'USER', initialTab: 'login' });
       return;
     }
+    if (target === 'RentalSubmit') {
+      nav.navigate('RentalSubmit', { initialLookingFor: 'LEASE' });
+      return;
+    }
     nav.navigate(target);
   };
 
@@ -86,7 +90,7 @@ export function PropertyPostHubScreen() {
                 Listing as a Customer
               </AppText>
               <AppText variant="caption" color={colors.muted}>
-                You can submit a property for rent or lease. Our team will verify ownership before publishing.
+                You can submit a property for lease. Our team will verify ownership before publishing.
               </AppText>
             </View>
           </View>
@@ -144,7 +148,7 @@ export function PropertyPostHubScreen() {
 
         <View style={styles.titleArea}>
           <AppText variant="subheading" color={colors.ink} style={styles.cardTitle}>
-            Rent or Lease Out
+            Lease Out Property
           </AppText>
           <AppText variant="caption" color={colors.primary} style={styles.categorySub}>
             HOMES • APARTMENTS • VILLAS
@@ -152,7 +156,7 @@ export function PropertyPostHubScreen() {
         </View>
 
         <AppText variant="body" color={colors.body} style={styles.desc}>
-          List your residential flat or independent villa for monthly rent or long-term lease. Enjoy verified tenant matching and rent agreement assistance.
+          List your residential flat or independent villa for long-term lease. Enjoy verified tenant matching and agreement assistance.
         </AppText>
 
         <View style={styles.benefitList}>
@@ -169,13 +173,13 @@ export function PropertyPostHubScreen() {
               <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
             </View>
             <AppText variant="caption" color={colors.body} style={styles.benefitText}>
-              Assistance with digital rental/lease agreements
+              Assistance with digital lease agreements
             </AppText>
           </View>
         </View>
 
         <Button
-          label="List for Rent or Lease"
+          label="List for Property"
           variant="primary"
           style={styles.actionBtn}
           onPress={() => handleNavigateSubmit('RentalSubmit')}

@@ -23,4 +23,5 @@ export { CalendarDatePickerModal } from './CalendarDatePickerModal';
 export { TimeClockPickerModal } from './TimeClockPickerModal';
 export { GlobalAlertModal, showCustomAlert, hideCustomAlert } from './GlobalAlertModal';
 export { RoleGuard, useRoleGuard } from './RoleGuard';
+export { PropertyLocationMapCard } from './PropertyLocationMapCard';
 

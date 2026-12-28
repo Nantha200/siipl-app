@@ -6,7 +6,7 @@ export const CONTACT = {
   "salesHead": {
     "name": "SANTHOSH KUMAR",
     "phone": "+91 6369018178",
-    "email": "support@santhoshinfinityinfra.com"
+    "email": "support@infonest.co.in"
   },
   "headOffice": {
     "label": "Head Office",
@@ -36,7 +36,7 @@ export const CONTACT = {
     {
       "label": "Drop A Line",
       "title": "Mail Us",
-      "detail": "support@santhoshinfinityinfra.com"
+      "detail": "support@infonest.co.in"
     },
     {
       "label": "24/7 Service",

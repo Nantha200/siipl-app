@@ -17,7 +17,7 @@ const CURATED_PROJECTS: Project[] = [
     description: 'Bespoke contemporary multi-level duplex residence crafted with premium Italian marble and energy-efficient architecture.',
     developer: 'InfoNest',
     phone: '+91 6369018178',
-    email: 'support@santhoshinfinityinfra.com',
+    email: 'support@infonest.co.in',
   },
   {
     id: 2,
@@ -30,7 +30,7 @@ const CURATED_PROJECTS: Project[] = [
     description: 'High-end residential structure blending traditional Vastu compliance with luxury exterior textures and smart living spaces.',
     developer: 'InfoNest',
     phone: '+91 6369018178',
-    email: 'support@santhoshinfinityinfra.com',
+    email: 'support@infonest.co.in',
   },
   {
     id: 3,
@@ -43,7 +43,7 @@ const CURATED_PROJECTS: Project[] = [
     description: 'Lush greenery integrated living with solar ready roof-lines, custom landscaped patio, and double height foyer.',
     developer: 'InfoNest',
     phone: '+91 6369018178',
-    email: 'support@santhoshinfinityinfra.com',
+    email: 'support@infonest.co.in',
   },
 ];
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RouteProp } from '@react-navigation/native';
 import { buildSiteVisitEnquiry, createEnquiry } from '../api/enquiries';
 import { getAllRentalListings } from '../api/rent';
@@ -28,6 +29,8 @@ const TIME_SLOTS = [
 ];
 
 export function SiteVisitScreen() {
+  const nav = useNavigation();
+  const insets = useSafeAreaInsets();
   const route = useRoute<Route>();
   const initialParams = route.params;
 
@@ -201,18 +204,53 @@ export function SiteVisitScreen() {
 
   return (
     <Screen keyboardAware>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.brandDot} />
-          <AppText variant="caption" color={colors.primary} style={styles.brandSubtitle}>
-            WALKTHROUGH & INSPECTION
-          </AppText>
+      {/* Edge-to-edge Navy Header matching List Your Property */}
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: '#17365D',
+            marginHorizontal: -16,
+            marginTop: -16,
+            borderTopLeftRadius: 0,
+            borderTopRightRadius: 0,
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+            paddingTop: Math.max(insets.top + 8, 36),
+            paddingHorizontal: 20,
+            paddingBottom: 22,
+            marginBottom: 18,
+          },
+        ]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <Pressable
+            onPress={() => nav.goBack()}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 999,
+              backgroundColor: 'rgba(255,255,255,0.14)',
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', marginLeft: 2 }}>
+              Back
+            </AppText>
+          </Pressable>
+          <View style={[styles.brandRow, { marginBottom: 0 }]}>
+            <View style={[styles.brandDot, { backgroundColor: '#940106' }]} />
+            <AppText variant="caption" color="#CBD5E1" style={styles.brandSubtitle}>
+              WALKTHROUGH & INSPECTION
+            </AppText>
+          </View>
         </View>
-        <AppText variant="h2" color={colors.ink} style={styles.headerTitle}>
+        <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle}>
           Book a Free Site Visit
         </AppText>
-        <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
+        <AppText variant="body" color="#CBD5E1" style={styles.headerSubtitle}>
           Experience build quality in person and inspect properties accompanied by a certified InfoNest field engineer.
         </AppText>
       </View>

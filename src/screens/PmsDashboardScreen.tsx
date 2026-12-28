@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sessionStore } from '../api/auth';
@@ -495,6 +495,7 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
   const [unreadNotificationCount, setUnreadNotificationCount] = useState<number | null>(null);
   const [partialDashboard, setPartialDashboard] = useState(createEmptyDashboardData);
   const dashboardRequestId = useRef(0);
+  const hasMountedFocusRef = useRef(false);
   const loadDashboard = useCallback(() => {
     const requestId = ++dashboardRequestId.current;
     setPartialDashboard(createEmptyDashboardData());
@@ -503,8 +504,8 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
       if (dashboardRequestId.current === requestId) setPartialDashboard(snapshot);
     };
     return staff
-      ? getStaffDashboardData(updatePartialDashboard)
-      : getAdminDashboardData(updatePartialDashboard);
+      ? getStaffDashboardData(updatePartialDashboard, true)
+      : getAdminDashboardData(updatePartialDashboard, true);
   }, [allowed, staff]);
   useEffect(() => () => {
     dashboardRequestId.current += 1;
@@ -512,6 +513,16 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
   const { data, error, loading, reload } = useAsync<DashboardData>(loadDashboard, [staff, allowed], {
     cacheKey: staff ? 'staff_dashboard_data' : 'admin_dashboard_data',
   });
+  useFocusEffect(
+    useCallback(() => {
+      if (!allowed) return;
+      if (!hasMountedFocusRef.current) {
+        hasMountedFocusRef.current = true;
+        return;
+      }
+      reload();
+    }, [allowed, reload]),
+  );
   useEffect(() => {
     if (!allowed) return undefined;
     let active = true;
@@ -560,7 +571,7 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
   const dashboard = loading ? partialDashboard : data ?? partialDashboard;
   const properties = dashboard?.properties ?? null;
   const leads = staff ? dashboard?.followups ?? null : dashboard?.leads ?? null;
-  const enquiries = staff ? null : dashboard?.enquiries ?? null;
+  const enquiries = dashboard?.enquiries ?? null;
   const visits = dashboard?.visits ?? null;
   const mediaGalleryCount = getMediaGalleryCount(
     properties,
@@ -671,21 +682,37 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
 
     // Stage 5: Move-In & Key Handover
     (() => {
+      const liveMoveInCount = dashboard?.onboardingRecords
+        ? dashboard.onboardingRecords.filter(r => getOnboardingStage(r as any) === 'MOVE_IN').length
+        : null;
       const byStage = dashboard?.tenants && typeof dashboard.tenants === 'object'
         ? (dashboard.tenants as Record<string, unknown>).byStage as Record<string, unknown> | undefined
         : undefined;
-      if (byStage && typeof byStage.MOVE_IN === 'number') return Number(byStage.MOVE_IN);
-      const summaryCount = readSummaryCount(dashboard?.tenants, [
-        'pendingMoveIns',
-        'pendingMoveInCount',
-        'moveInPending',
-        'moveInPendingCount',
-        'readyForMoveIn',
-        'stage5Count',
-      ]);
+      const byStageCount =
+        byStage && typeof byStage.MOVE_IN === 'number'
+          ? Number(byStage.MOVE_IN)
+          : byStage && typeof byStage.MOVE_IN_READY === 'number'
+          ? Number(byStage.MOVE_IN_READY)
+          : null;
+      const summaryCount =
+        byStageCount ??
+        readSummaryCount(dashboard?.tenants, [
+          'pendingMoveIns',
+          'pendingMoveInCount',
+          'moveInPending',
+          'moveInPendingCount',
+          'readyForMoveIn',
+          'moveInReady',
+          'moveInReadyCount',
+          'readyToMoveIn',
+          'readyToMoveInCount',
+          'stage5Count',
+        ]);
+      if (liveMoveInCount !== null && (summaryCount === null || (summaryCount === 0 && liveMoveInCount > 0))) {
+        return liveMoveInCount;
+      }
       if (summaryCount !== null) return summaryCount;
-      if (!dashboard?.onboardingRecords) return 0;
-      return dashboard.onboardingRecords.filter(r => getOnboardingStage(r as any) === 'MOVE_IN').length;
+      return liveMoveInCount ?? 0;
     })(),
   ];
   const completedVisits = countByStatus(visits, ['COMPLETED']);

@@ -23,19 +23,26 @@ type Route = RouteProp<RootStackParamList, 'Enquiry'>;
 
 const SIIPL_SUPPORT_PHONE = '+918660743112';
 const TOPIC_PRESETS = [
-  'Rental & Leasing Questions',
+  'Leasing Questions',
   'Construction & Architecture',
   'Plot / Land Purchase',
   'Interior & Renovation',
   'General Enquiry',
 ];
 
-const PROPERTY_TYPE_OPTIONS = USER_ENQUIRY_PROPERTY_TYPES;
+const PROPERTY_TYPE_OPTIONS = [
+  'Apartment',
+  'Independent House',
+  'Villa',
+  'Studio',
+  'Other',
+] as const;
 
 export function EnquiryScreen() {
   const nav = useNavigation<Nav>();
   const route = useRoute<Route>();
   const hasSubmittedRef = useRef(false);
+  const [customPropertyType, setCustomPropertyType] = useState('');
 
   const getInitialForm = useCallback(
     (params?: RootStackParamList['Enquiry']) => {
@@ -105,13 +112,14 @@ export function EnquiryScreen() {
   // Clear form and reset submission state when screen gains focus or is reopened
   useFocusEffect(
     useCallback(() => {
-      if (hasSubmittedRef.current || status === 'success') {
+      if (hasSubmittedRef.current) {
         hasSubmittedRef.current = false;
         reset();
         setForm(getInitialForm(route.params));
+        setCustomPropertyType('');
         setErrors({});
       }
-    }, [getInitialForm, reset, route.params, status]),
+    }, [getInitialForm, reset, route.params]),
   );
 
   // Clear form immediately when navigating away after submission
@@ -128,16 +136,21 @@ export function EnquiryScreen() {
   }, [getInitialForm, nav, reset, status]);
 
   const handleSubmit = async () => {
+    const resolvedPropertyType =
+      (form.propertyType as string) === 'Other' ? customPropertyType.trim() : form.propertyType.trim();
     const errs = validateEnquiry({
       name: form.name,
       phone: form.phone,
       email: form.email,
       city: form.city,
-      propertyType: form.propertyType,
+      propertyType: resolvedPropertyType,
       monthlyBudget: form.monthlyBudget,
       moveInDate: form.moveInDate,
       message: form.message,
     });
+    if ((form.propertyType as string) === 'Other' && !customPropertyType.trim()) {
+      errs.propertyType = 'Please enter your property type.';
+    }
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -147,7 +160,7 @@ export function EnquiryScreen() {
     const isRentOrLeaseRequirement =
       Boolean(route.params?.listingType) ||
       Boolean(route.params?.propertyId) ||
-      form.topic === 'Rental & Leasing Questions';
+      form.topic === 'Leasing Questions';
 
     const payload: EnquiryPayload = {
       name: form.name.trim(),
@@ -155,7 +168,7 @@ export function EnquiryScreen() {
       email: form.email.trim(),
       location: form.city.trim(),
       preferredCity: form.city.trim(),
-      propertyType: form.propertyType.trim() || 'Apartment',
+      propertyType: resolvedPropertyType || 'Apartment',
       monthlyBudget: budgetNum,
       preferredMoveInDate: form.moveInDate.trim() || undefined,
       propertyId: route.params?.propertyId,
@@ -168,7 +181,7 @@ export function EnquiryScreen() {
       message: [
         `[Topic: ${form.topic}]`,
         `City / Location: ${form.city.trim()}`,
-        `Property Type: ${form.propertyType.trim()}`,
+        `Property Type: ${resolvedPropertyType}`,
         budgetNum ? `Monthly Budget: ₹${budgetNum.toLocaleString('en-IN')}` : '',
         `Preferred Move-in Date: ${form.moveInDate.trim()}`,
         '',
@@ -208,7 +221,7 @@ export function EnquiryScreen() {
             </AppText>
             {form.city ? (
               <AppText variant="caption" color={colors.primary} style={{ marginTop: 2, fontWeight: '600' }}>
-                {form.propertyType} in {form.city} • Move-in: {form.moveInDate}
+                {((form.propertyType as string) === 'Other' ? customPropertyType.trim() : form.propertyType) || form.propertyType} in {form.city} • Move-in: {form.moveInDate}
               </AppText>
             ) : null}
           </View>
@@ -370,7 +383,7 @@ export function EnquiryScreen() {
                 key={pt}
                 style={[styles.topicChip, active && styles.topicChipActive]}
                 onPress={() => {
-                  setForm(f => ({ ...f, propertyType: pt }));
+                  setForm(f => ({ ...f, propertyType: pt as typeof f.propertyType }));
                   if (errors.propertyType) setErrors(e => ({ ...e, propertyType: undefined }));
                 }}>
                 <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
@@ -380,7 +393,19 @@ export function EnquiryScreen() {
             );
           })}
         </View>
-        {errors.propertyType ? (
+        {(form.propertyType as string) === 'Other' ? (
+          <TextField
+            label="Specify Property Type"
+            required
+            placeholder="e.g. Penthouse, Farmhouse, Duplex"
+            value={customPropertyType}
+            onChangeText={t => {
+              setCustomPropertyType(t);
+              if (errors.propertyType) setErrors(e => ({ ...e, propertyType: undefined }));
+            }}
+            error={errors.propertyType}
+          />
+        ) : errors.propertyType ? (
           <AppText variant="caption" color={colors.error} style={{ marginTop: -8, marginBottom: spacing.sm }}>
             {errors.propertyType}
           </AppText>

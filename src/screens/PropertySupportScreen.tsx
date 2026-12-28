@@ -20,7 +20,7 @@ const VERIFIED_SUPPORT_PHONE = '+918660743112';
 const VERIFIED_WHATSAPP_PHONE = '+919629166669';
 const VERIFIED_EMAIL =
   CONTACT.cards.find(c => c.title === 'Mail Us')?.detail ||
-  'support@santhoshinfinityinfra.com';
+  'support@infonest.co.in';
 
 const QUICK_ACTIONS = [
   {
@@ -49,15 +49,6 @@ const QUICK_ACTIONS = [
     icon: 'fileText' as const,
     badge: 'TENANCY',
     accent: 'navy' as const,
-  },
-  {
-    id: 'site-visit',
-    title: 'Book a Site Visit',
-    desc: 'Schedule a free property visit.',
-    route: 'SiteVisit' as const,
-    icon: 'calendar' as const,
-    badge: 'FREE VISIT',
-    accent: 'gold' as const,
   },
 ];
 
@@ -123,7 +114,7 @@ export function PropertySupportScreen() {
   const handleEmail = () => {
     Linking.openURL(
       `mailto:${VERIFIED_EMAIL}?subject=${encodeURIComponent('InfoNest Property & Support Enquiry')}`,
-    ).catch(() => {});
+    ).catch(() => { });
   };
 
   const handleDirections = (mapQuery: string) => {
@@ -399,26 +390,28 @@ export function PropertySupportScreen() {
             CONNECT ON SOCIAL CHANNELS
           </AppText>
           <View style={styles.socialRow}>
-            {CONTACT.socials.map(social => {
-              const isInsta = social.label.toLowerCase().includes('instagram');
-              return (
-                <Pressable
-                  key={social.label}
-                  style={styles.socialPill}
-                  onPress={() => openUrl(social.href)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${social.label}`}>
-                  <Icon
-                    name={isInsta ? 'instagram' : 'linkedin'}
-                    size={16}
-                    color={social.color}
-                  />
-                  <AppText variant="label" color="#0F172A" style={styles.socialLabel}>
-                    {social.label}
-                  </AppText>
-                </Pressable>
-              );
-            })}
+            {CONTACT.socials
+              .filter(social => !social.label.toLowerCase().includes('linkedin'))
+              .map(social => {
+                const isInsta = social.label.toLowerCase().includes('instagram');
+                return (
+                  <Pressable
+                    key={social.label}
+                    style={styles.socialPill}
+                    onPress={() => openUrl(social.href)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${social.label}`}>
+                    <Icon
+                      name={isInsta ? 'instagram' : 'linkedin'}
+                      size={16}
+                      color={social.color}
+                    />
+                    <AppText variant="label" color="#0F172A" style={styles.socialLabel}>
+                      {social.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
           </View>
         </View>
 

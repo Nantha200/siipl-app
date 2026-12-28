@@ -52,9 +52,9 @@ function formatDisplayValue(key: string, value: unknown): string {
 export function getTenantSafeDisplayFields(
   record: Record<string, unknown>,
 ): Array<[string, string, string]> {
-  const hiddenKey = /(file|base64|binary|documenturl|imageurl|downloadurl|filepath|token|password|secret|razorpay)/i;
-  const privateKey = /^(internal|reviewer|reviewedBy|actor|risk|audit|history)/i;
-  const technicalKey = /^(id|documentid|applicationid|tenantid|userid|bookingid|onboardingid|versionnumber|version|status|verificationstatus|documentstatus|documenttype|documentname|type|reviewreason|reviewremarks|remarks|reason|razorpayorderid|razorpaypaymentid|razorpaysignature)$/i;
+  const hiddenKey = /(file|base64|binary|documenturl|imageurl|downloadurl|filepath|token|password|secret|razorpay|acknowledg|consentversion|ipaddress|deviceinfo|checksum|etag|storagekey|objectkey|bucket|hash|admindocument|adminuploaded|userdocument|useruploaded|prepareddate|printeddate|scheduledsigningdate|signingdate|adminremark|approvalremark|reviewnote|adminnote|statusmessage|decisionnote|decisionremark|reviewcomment|admincomment|reviewreason|reviewremark|remark)/i;
+  const privateKey = /^(internal|reviewer|reviewedby|reviewedat|verifiedby|verifiedat|uploadedat|uploadedby|createdat|createdby|updatedat|updatedby|modifiedat|modifiedby|submittedat|actor|risk|audit|history|assignedstaff|staffid|privacyconsent|accuracydeclaration|paymentconsent|timestamp)/i;
+  const technicalKey = /^(id|documentid|applicationid|tenantid|userid|bookingid|onboardingid|versionnumber|version|status|verificationstatus|documentstatus|documenttype|documentname|type|reviewreason|reviewremarks|remarks|reason|contenttype|mimetype|razorpayorderid|razorpaypaymentid|razorpaysignature)$/i;
 
   return Object.entries(record)
     .filter(([key, value]) =>

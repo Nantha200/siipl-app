@@ -30,7 +30,7 @@ import {
 } from '../api/customerActivity';
 import { buildBookingRequestEnquiry, createEnquiry } from '../api/enquiries';
 import { getRentalDetails, rentMediaUrl } from '../api/rent';
-import { AppText, Button, Card, ErrorView, Icon, type IconName, LoadingView, NetworkBanner, OwnerContactCard, RemoteImage, Screen, TextField, WatchlistHeartButton } from '../components';
+import { AppText, Button, Card, ErrorView, Icon, type IconName, LoadingView, NetworkBanner, OwnerContactCard, PropertyLocationMapCard, RemoteImage, Screen, TextField, WatchlistHeartButton } from '../components';
 import { PropertyMediaSlide } from '../components/PropertyMediaSlide';
 import { colors, radius, shadow, spacing, useThemeContext } from '../theme';
 import type { RentMediaItem, RentProperty } from '../types/api';
@@ -905,6 +905,20 @@ export function RentDetailScreen() {
                     </Card>
                   );
                 })()}
+
+                {/* Location Map under Amenities */}
+                <PropertyLocationMapCard
+                  address={locationStr}
+                  latitude={property.latitude}
+                  longitude={property.longitude}
+                  mapUrl={
+                    typeof property.mapUrl === 'string'
+                      ? property.mapUrl
+                      : typeof property.locationUrl === 'string'
+                      ? property.locationUrl
+                      : undefined
+                  }
+                />
               </View>
             ) : null}
 
@@ -962,9 +976,6 @@ export function RentDetailScreen() {
                   <Icon name="mapPin" size={16} color={colors.primary} />
                   <AppText variant="body" color={colors.body} style={styles.locationText}>
                     {locationStr}
-                  </AppText>
-                  <AppText variant="caption" color={colors.primary} style={{ marginLeft: 6, fontWeight: '700' }}>
-                    Map
                   </AppText>
                 </Pressable>
 
@@ -1198,23 +1209,19 @@ export function RentDetailScreen() {
                   ) : null;
                 })()}
 
-                {/* Schedule Visit Button */}
-                <View style={styles.enquiryActionRow}>
-                  <Button
-                    label={isOccupied ? 'Not Available' : 'Schedule Visit'}
-                    variant="secondary"
-                    disabled={isOccupied}
-                    style={styles.flexBtn}
-                    onPress={() =>
-                      nav.navigate('SiteVisit', {
-                        propertyId: property.id,
-                        propertyTitle: titleStr,
-                        listingType: isLease ? 'LEASE' : 'RENT',
-                        location: locationStr,
-                      })
-                    }
-                  />
-                </View>
+                {/* Location Map under Amenities */}
+                <PropertyLocationMapCard
+                  address={locationStr}
+                  latitude={property.latitude}
+                  longitude={property.longitude}
+                  mapUrl={
+                    typeof property.mapUrl === 'string'
+                      ? property.mapUrl
+                      : typeof property.locationUrl === 'string'
+                      ? property.locationUrl
+                      : undefined
+                  }
+                />
 
                 {/* Direct InfoNest assistance */}
                 <Card style={styles.assistanceCard}>
@@ -1256,25 +1263,6 @@ export function RentDetailScreen() {
             <Icon name="phone" size={18} color={colors.primary} />
             <AppText variant="caption" color={colors.primary} style={styles.bottomCallText}>
               Call
-            </AppText>
-          </Pressable>
-
-          <Pressable
-            style={[styles.bottomVisitBtn, isOccupied && { opacity: 0.4 }]}
-            disabled={isOccupied}
-            onPress={() =>
-              nav.navigate('SiteVisit', {
-                propertyId: property.id,
-                propertyTitle: titleStr,
-                listingType: isLease ? 'LEASE' : 'RENT',
-                location: locationStr,
-              })
-            }
-            accessibilityRole="button"
-            accessibilityLabel="Book Site Visit">
-            <Icon name="calendar" size={18} color={isOccupied ? colors.muted : colors.body} />
-            <AppText variant="caption" color={isOccupied ? colors.muted : colors.body} style={styles.bottomVisitText}>
-              {isOccupied ? 'Occupied' : 'Visit'}
             </AppText>
           </Pressable>
 

@@ -20,6 +20,7 @@ import {
   Button,
   CalendarDatePickerModal,
   Icon,
+  PropertyLocationMapCard,
   TextField,
 } from '../index';
 import { PropertyMediaSlide } from '../PropertyMediaSlide';
@@ -56,6 +57,7 @@ import type { UserRole } from '../../types/auth';
 import { formatCurrency } from '../../utils/format';
 import { mapsUrl, telUrl } from '../../utils/links';
 import { isVideoMedia, resolveMediaUrl } from '../../utils/media';
+import { cleanRole } from '../../utils/pmsAccess';
 import {
   MEDIA_RULES,
   validateAgreementUploadCandidate,
@@ -135,6 +137,7 @@ export function PropertyDetailModal({
   const [media, setMedia] = useState<UnifiedMediaItem[]>([]);
   const [agreements, setAgreements] = useState<UnifiedAgreementItem[]>([]);
   const [reviewHistory, setReviewHistory] = useState<PropertyReviewHistoryEntry[]>([]);
+  const [reviewHistoryError, setReviewHistoryError] = useState<string | null>(null);
   const [customerTimeline, setCustomerTimeline] = useState<Record<string, unknown>[]>([]);
   const [interestedCustomers, setInterestedCustomers] = useState<Record<string, unknown>[]>([]);
   const [customerSubTab, setCustomerSubTab] =
@@ -170,7 +173,11 @@ export function PropertyDetailModal({
   const approvalStatus = String(
     detail?.approvalStatus ?? detail?.status ?? 'PENDING',
   ).toUpperCase();
-  const isVerified = detail?.verified === true;
+  const isVerified =
+    detail?.verified === true ||
+    String(detail?.verified ?? '').trim().toLowerCase() === 'true' ||
+    approvalStatus === 'APPROVED' ||
+    String(detail?.verificationStatus ?? '').trim().toUpperCase() === 'VERIFIED';
   const occupancyStatus = String(detail?.occupancyStatus ?? 'AVAILABLE').toUpperCase();
   const isSubmittedForVerification =
     approvalStatus === 'SUBMITTED_FOR_VERIFICATION' ||
@@ -208,19 +215,32 @@ export function PropertyDetailModal({
     if (propertyId === undefined) return;
     setLoadingTab(true);
     try {
+      const initialType = property ? resolveUnifiedListingType(property) : undefined;
       const [fullDetail, mediaList, agreementList] = await Promise.all([
         getUnifiedPropertyDetail(propertyId, role).catch(() => property ?? {}),
-        listUnifiedPropertyMedia(propertyId, role).catch(() => []),
+        listUnifiedPropertyMedia(propertyId, role, initialType).catch(() => []),
         listUnifiedPropertyAgreements(propertyId).catch(() => []),
       ]);
       setDetail(fullDetail);
-      setMedia(mediaList);
+      const lType =
+        fullDetail &&
+        (fullDetail.listingType || fullDetail.lookingFor || fullDetail.propertyCategory)
+          ? resolveUnifiedListingType(fullDetail)
+          : initialType ?? 'RENT';
+      const syncedMedia =
+        lType !== initialType
+          ? await listUnifiedPropertyMedia(propertyId, role, lType).catch(() => mediaList)
+          : mediaList;
+      setMedia(syncedMedia);
       setAgreements(agreementList);
-      const lType = resolveUnifiedListingType(fullDetail);
-      const [rev] = await Promise.all([
-        getUnifiedPropertyReviewHistory(lType, propertyId, role).catch(() => []),
-      ]);
-      setReviewHistory(rev);
+      setReviewHistoryError(null);
+      try {
+        const rev = await getUnifiedPropertyReviewHistory(lType, propertyId, role);
+        setReviewHistory(rev);
+      } catch (revErr) {
+        setReviewHistory([]);
+        setReviewHistoryError(toApiError(revErr).message);
+      }
     } finally {
       setLoadingTab(false);
     }
@@ -255,6 +275,8 @@ export function PropertyDetailModal({
     if (!visible) return;
     setTab(initialTab === 'HISTORY' ? 'OVERVIEW' : initialTab);
     setDetail(property);
+    setReviewHistory([]);
+    setReviewHistoryError(null);
     void loadAllForProperty();
     void loadCustomerHistory();
   }, [visible, initialTab, property, loadAllForProperty, loadCustomerHistory]);
@@ -351,6 +373,7 @@ export function PropertyDetailModal({
       }
 
       setBusy(true);
+      const lType = resolveUnifiedListingType(detail ?? property ?? {});
       await uploadUnifiedPropertyMedia(
         propertyId,
         {
@@ -360,9 +383,10 @@ export function PropertyDetailModal({
           isPrimary: media.length === 0 && mediaType === 'IMAGE',
         },
         role,
+        lType,
       );
       if (replaceMediaId !== undefined) {
-        await deleteUnifiedPropertyMedia(propertyId, replaceMediaId, role).catch(
+        await deleteUnifiedPropertyMedia(propertyId, replaceMediaId, role, lType).catch(
           () => {},
         );
       }
@@ -484,39 +508,95 @@ export function PropertyDetailModal({
       '',
   );
 
-  // Build audit timeline steps (including Created fallback if reviewHistory is empty)
+function formatAuditRole(role: unknown): string {
+  if (!role) return '';
+  const cleaned = cleanRole(String(role));
+  switch (cleaned) {
+    case 'ADMIN':
+      return 'Admin';
+    case 'PMS_ADMIN':
+      return 'PMS Admin';
+    case 'COMPANY_FIELD_OFFICER':
+      return 'Field Officer';
+    case 'COMPANY_REAL_ESTATE_AGENT':
+    case 'AGENT':
+      return 'Real Estate Agent';
+    case 'COMPANY_COMPLIANCE_OFFICER':
+      return 'Compliance Officer';
+    case 'STAFF':
+      return 'Staff';
+    default: {
+      const words = cleaned.replace(/_/g, ' ').toLowerCase();
+      return words.replace(/\b\w/g, c => c.toUpperCase());
+    }
+  }
+}
+  // Build chronological audit timeline matching Admin website (RentPropertyDetails.jsx)
   const auditSteps = useMemo(() => {
-    if (reviewHistory.length > 0) return reviewHistory;
-    const fallback: PropertyReviewHistoryEntry[] = [];
-    if (detail?.createdAt) {
-      fallback.push({
-        id: 'created',
-        actionType: 'Created',
+    const items: PropertyReviewHistoryEntry[] = Array.isArray(reviewHistory)
+      ? [...reviewHistory]
+      : [];
+
+    const hasAction = (keys: string[]) =>
+      items.some(item =>
+        keys.includes(
+          String(item?.actionType ?? item?.action ?? item?.status ?? '')
+            .trim()
+            .toUpperCase(),
+        ),
+      );
+
+    const creatorRoleRaw =
+      detail?.createdByRole ??
+      detail?.agentRole ??
+      (assignedAgent ? 'COMPANY_REAL_ESTATE_AGENT' : undefined);
+    const creatorRole = creatorRoleRaw ? String(creatorRoleRaw) : undefined;
+
+    if (detail?.createdAt && !hasAction(['CREATED'])) {
+      items.push({
+        id: 'lifecycle-created',
+        actionType: 'CREATED',
         note: 'Property listing created.',
-        actionBy: assignedAgent || providerEmail,
-        actionByRole: isAgent ? 'Agent' : 'Admin',
+        actionBy: assignedAgent || providerEmail || 'System',
+        actionByRole: creatorRole,
         createdAt: String(detail.createdAt),
       });
     }
-    if (isSubmittedForVerification) {
-      fallback.push({
-        id: 'submitted',
-        actionType: 'Submitted for Verification',
+
+    const submittedAt =
+      detail?.submittedForVerificationAt ??
+      (isSubmittedForVerification ? detail?.submittedAt ?? detail?.updatedAt : undefined);
+    if (
+      submittedAt &&
+      !hasAction(['SUBMITTED', 'SUBMITTED_FOR_VERIFICATION'])
+    ) {
+      items.push({
+        id: 'lifecycle-submitted',
+        actionType: 'SUBMITTED_FOR_VERIFICATION',
         note: 'Submitted for Field Officer verification.',
-        actionBy: assignedAgent || providerEmail,
-        actionByRole: isAgent ? 'Agent' : 'Admin',
-        createdAt: String(detail?.submittedAt ?? detail?.updatedAt ?? detail?.createdAt ?? ''),
+        actionBy: assignedAgent || providerEmail || 'Agent',
+        actionByRole: creatorRole,
+        createdAt: String(submittedAt),
       });
     }
-    return fallback;
+
+    items.sort((a, b) => {
+      const ta = new Date(String(a.createdAt ?? a.timestamp ?? 0)).getTime() || 0;
+      const tb = new Date(String(b.createdAt ?? b.timestamp ?? 0)).getTime() || 0;
+      return ta - tb;
+    });
+
+    return items;
   }, [
     reviewHistory,
     detail?.createdAt,
+    detail?.createdByRole,
+    detail?.agentRole,
+    detail?.submittedForVerificationAt,
     detail?.submittedAt,
     detail?.updatedAt,
     assignedAgent,
     providerEmail,
-    isAgent,
     isSubmittedForVerification,
   ]);
 
@@ -891,25 +971,33 @@ export function PropertyDetailModal({
                 {(detail?.latitude !== undefined && detail?.longitude !== undefined) ||
                 detail?.mapUrl ? (
                   <View style={styles.kvRow}>
-                    <View style={{ flex: 1 }}>
-                      <AppText variant="caption" color={colors.muted}>
-                        Coordinates
-                      </AppText>
-                      <AppText variant="caption" color={colors.ink} style={{ fontWeight: '600' }}>
-                        {detail?.latitude !== undefined && detail?.longitude !== undefined
-                          ? `${detail.latitude}, ${detail.longitude}`
-                          : 'Google Maps link'}
-                      </AppText>
-                    </View>
-                    <Pressable onPress={openMap} style={styles.mapLinkBtn}>
-                      <Icon name="externalLink" size={13} color={pmsAdminColors.primary} />
-                      <AppText variant="caption" color={pmsAdminColors.primary} style={{ fontWeight: '700' }}>
-                        Map
-                      </AppText>
-                    </Pressable>
+                    <AppText variant="caption" color={colors.muted}>
+                      Coordinates
+                    </AppText>
+                    <AppText variant="caption" color={colors.ink} style={{ fontWeight: '600' }}>
+                      {detail?.latitude !== undefined && detail?.longitude !== undefined
+                        ? `${detail.latitude}, ${detail.longitude}`
+                        : 'Google Maps link'}
+                    </AppText>
                   </View>
                 ) : null}
               </View>
+
+              <PropertyLocationMapCard
+                address={[
+                  detail?.fullAddress,
+                  detail?.area,
+                  detail?.city,
+                  detail?.state,
+                  detail?.pincode,
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
+                latitude={detail?.latitude}
+                longitude={detail?.longitude}
+                mapUrl={typeof detail?.mapUrl === 'string' ? detail.mapUrl : undefined}
+                style={{ marginBottom: 0 }}
+              />
 
               {/* 5. PROPERTY SPECIFICATIONS Card */}
               <View style={styles.card}>
@@ -1179,45 +1267,88 @@ export function PropertyDetailModal({
                   </Pressable>
                 </View>
 
-                {loadingTab && auditSteps.length === 0 ? (
+                {loadingTab && reviewHistory.length === 0 ? (
                   <AppText variant="caption" color={colors.muted}>
-                    Loading history…
+                    Loading review history…
                   </AppText>
+                ) : reviewHistoryError && reviewHistory.length === 0 ? (
+                  <View style={styles.auditStepCard}>
+                    <AppText variant="caption" color="#DC2626">
+                      {reviewHistoryError}
+                    </AppText>
+                  </View>
                 ) : auditSteps.length === 0 ? (
                   <AppText variant="caption" color={colors.muted}>
                     No audit steps recorded yet.
                   </AppText>
                 ) : (
                   auditSteps.map((step, idx) => {
-                    const actionLabel = String(step.actionType ?? 'REVIEW');
-                    const isBlue = actionLabel.toLowerCase().includes('submit');
+                    const rawAction = String(
+                      step.actionType ?? step.action ?? step.status ?? 'REVIEW',
+                    );
+                    const actionLabel = rawAction.replace(/_/g, ' ');
+                    const upper = rawAction.toUpperCase();
+                    const isBlue = upper.includes('SUBMIT');
+                    const isGreen =
+                      upper.includes('VERIFY') ||
+                      upper.includes('VERIFIED') ||
+                      upper.includes('APPROV') ||
+                      upper.includes('PUBLISH');
+                    const isRed = upper.includes('REJECT');
+                    const isAmber =
+                      upper.includes('CHANGE') || upper.includes('PENDING');
+                    const badgeStyle = isGreen
+                      ? { backgroundColor: '#DCFCE7' }
+                      : isRed
+                      ? { backgroundColor: '#FEE2E2' }
+                      : isAmber
+                      ? { backgroundColor: '#FEF3C7' }
+                      : isBlue
+                      ? styles.auditBadgeBlue
+                      : styles.auditBadgeGray;
+                    const badgeColor = isGreen
+                      ? '#15803D'
+                      : isRed
+                      ? '#DC2626'
+                      : isAmber
+                      ? '#B45309'
+                      : isBlue
+                      ? '#1D4ED8'
+                      : colors.ink;
+                    const actor = String(
+                      step.actionBy ?? step.reviewedBy ?? step.by ?? 'System',
+                    );
+                    const formattedRole = formatAuditRole(step.actionByRole ?? step.role);
+                    const entryNote =
+                      step.note ?? step.comment ?? step.reason ?? step.message;
                     return (
                       <View key={String(step.id ?? idx)} style={styles.auditStepCard}>
                         <View style={styles.rowBetween}>
-                          <View
-                            style={[
-                              styles.auditBadge,
-                              isBlue ? styles.auditBadgeBlue : styles.auditBadgeGray,
-                            ]}>
+                          <View style={[styles.auditBadge, badgeStyle]}>
                             <AppText
                               variant="caption"
-                              color={isBlue ? '#1D4ED8' : colors.ink}
+                              color={badgeColor}
                               style={{ fontWeight: '700' }}>
                               {actionLabel}
                             </AppText>
                           </View>
                           <AppText variant="caption" color={colors.muted}>
-                            {formatDateTime(step.createdAt)}
+                            {formatDateTime(step.createdAt ?? step.timestamp)}
                           </AppText>
                         </View>
-                        {step.note ? (
+                        {step.mediaId != null ? (
+                          <AppText variant="caption" color={colors.muted} style={{ fontWeight: '600' }}>
+                            Media #{String(step.mediaId)}
+                          </AppText>
+                        ) : null}
+                        {entryNote ? (
                           <AppText variant="body" color={colors.body}>
-                            {String(step.note)}
+                            {String(entryNote)}
                           </AppText>
                         ) : null}
                         <AppText variant="caption" color={colors.muted}>
-                          {String(step.actionBy ?? 'System')}
-                          {step.actionByRole ? ` (${String(step.actionByRole)})` : ''}
+                          {actor}
+                          {formattedRole ? ` (${formattedRole})` : ''}
                         </AppText>
                       </View>
                     );
@@ -1526,6 +1657,7 @@ export function PropertyDetailModal({
                                       isPrimary: true,
                                     },
                                     role,
+                                    listingType,
                                   ),
                                 )
                               }
@@ -1549,6 +1681,7 @@ export function PropertyDetailModal({
                                       isPrimary: Boolean(m.isPrimary),
                                     },
                                     role,
+                                    listingType,
                                   ),
                                 )
                               }
@@ -1583,7 +1716,7 @@ export function PropertyDetailModal({
                                     style: 'destructive',
                                     onPress: () =>
                                       void runAction('Delete media', () =>
-                                        deleteUnifiedPropertyMedia(propertyId, mid, role),
+                                        deleteUnifiedPropertyMedia(propertyId, mid, role, listingType),
                                       ),
                                   },
                                 ],

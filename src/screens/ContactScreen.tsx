@@ -20,7 +20,7 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 const VERIFIED_SUPPORT_PHONE = '+918660743112';
 const VERIFIED_WHATSAPP_PHONE = '+918660743112';
-const VERIFIED_EMAIL = 'support@santhoshinfinityinfra.com';
+const VERIFIED_EMAIL = 'support@infonest.co.in';
 
 export function ContactScreen() {
   const insets = useSafeAreaInsets();

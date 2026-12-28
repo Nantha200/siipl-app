@@ -269,10 +269,12 @@ export function PropertyDashboardScreen() {
   const [quickFilter, setQuickFilter] = useState<'ALL' | 'RENT' | 'LEASE' | '1BHK' | '2BHK' | '3BHK' | 'FURNISHED'>('ALL');
 
   const featuredRentals = useMemo(() => {
-    let list = (rentals ?? []).filter(isPropertyAvailableForCustomer);
-    if (quickFilter === 'RENT') {
-      list = list.filter(p => (p.listingType || p.rentLeaseType)?.toUpperCase() === 'RENT');
-    } else if (quickFilter === 'LEASE') {
+    let list = (rentals ?? []).filter(
+      p =>
+        isPropertyAvailableForCustomer(p) &&
+        (p.listingType || p.rentLeaseType)?.toUpperCase() !== 'RENT',
+    );
+    if (quickFilter === 'LEASE') {
       list = list.filter(p => (p.listingType || p.rentLeaseType)?.toUpperCase() === 'LEASE');
     } else if (quickFilter === '1BHK') {
       list = list.filter(p => String(p.bedroomType ?? '').toUpperCase().includes('1'));
@@ -288,14 +290,9 @@ export function PropertyDashboardScreen() {
       if (quickFilter !== 'ALL') {
         return list.slice(0, 10);
       }
-      // Latest 5 rent properties and latest 5 lease properties
-      const rentItems = list
-        .filter(p => (p.listingType || p.rentLeaseType)?.toUpperCase() === 'RENT')
-        .slice(0, 5);
-      const leaseItems = list
+      return list
         .filter(p => (p.listingType || p.rentLeaseType)?.toUpperCase() === 'LEASE')
-        .slice(0, 5);
-      return [...rentItems, ...leaseItems];
+        .slice(0, 10);
     }
     const q = searchQuery.toLowerCase().trim();
     return list.filter(p => {
@@ -492,6 +489,10 @@ export function PropertyDashboardScreen() {
               value={searchQuery}
               onChangeText={setSearchQuery}
               returnKeyType="search"
+              onSubmitEditing={() => {
+                const q = searchQuery.trim();
+                if (q) nav.navigate('Tabs', { screen: 'LeaseTab', params: { searchQuery: q } } as any);
+              }}
               clearButtonMode="while-editing"
               autoCapitalize="none"
               autoCorrect={false}
@@ -664,72 +665,6 @@ export function PropertyDashboardScreen() {
             },
           ]}>
           <View style={styles.categoryGrid}>
-            {/* Rent Category Card - Bright photo with crisp frosted text card */}
-            <Pressable
-              style={[styles.categoryCard, styles.rentCategoryCard]}
-              onPress={() => nav.navigate('Tabs', { screen: 'LeaseTab' })}
-              accessibilityRole="button"
-              accessibilityLabel={`Rent Category, ${stats.rentCount || 13} Properties`}>
-              <Image
-                source={{ uri: RENT_CARD_BASE64 }}
-                style={StyleSheet.absoluteFill}
-                resizeMode="cover"
-              />
-              <View style={styles.catGlassBox}>
-                <View style={styles.catBadgeNavy}>
-                  <Icon name="home" size={11} color="#17365D" />
-                  <AppText variant="caption" color="#17365D" style={styles.catBadgeText}>
-                    MONTHLY
-                  </AppText>
-                </View>
-                <AppText variant="h3" color="#0F172A" style={styles.catHeaderTitle}>
-                  Rent Homes
-                </AppText>
-              </View>
-
-              <View style={styles.catFooterRow}>
-                <View style={styles.catCtaPillNavy}>
-                  <AppText variant="caption" color="#FFFFFF" style={styles.catCtaText}>
-                    Browse
-                  </AppText>
-                  <Icon name="arrowRight" size={12} color="#FFFFFF" strokeWidth={2.5} />
-                </View>
-              </View>
-            </Pressable>
-
-            {/* Lease Category Card - Bright photo with crisp frosted text card */}
-            <Pressable
-              style={[styles.categoryCard, styles.leaseCategoryCard]}
-              onPress={() => nav.navigate('Tabs', { screen: 'LeaseTab' })}
-              accessibilityRole="button"
-              accessibilityLabel={`Lease Category, ${stats.leaseCount || 5} Properties`}>
-              <Image
-                source={{ uri: LEASE_CARD_BASE64 }}
-                style={StyleSheet.absoluteFill}
-                resizeMode="cover"
-              />
-              <View style={styles.catGlassBox}>
-                <View style={styles.catBadgeTeal}>
-                  <Icon name="fileText" size={11} color="#940106" />
-                  <AppText variant="caption" color="#940106" style={styles.catBadgeText}>
-                    FIXED TERM
-                  </AppText>
-                </View>
-                <AppText variant="h3" color="#0F172A" style={styles.catHeaderTitle}>
-                  Lease Homes
-                </AppText>
-              </View>
-
-              <View style={styles.catFooterRow}>
-                <View style={styles.catCtaPillTealBtn}>
-                  <AppText variant="caption" color="#FFFFFF" style={styles.catCtaText}>
-                    Browse
-                  </AppText>
-                  <Icon name="arrowRight" size={12} color="#FFFFFF" strokeWidth={2.5} />
-                </View>
-              </View>
-            </Pressable>
-
             {/* Post Property (VISIBLE ONLY FOR OWNERS) */}
             {isOwner ? (
               <Pressable
@@ -872,7 +807,6 @@ export function PropertyDashboardScreen() {
           contentContainerStyle={styles.quickFilterRow}>
           {([
             { key: 'ALL', label: 'All Homes' },
-            { key: 'RENT', label: 'For Rent' },
             { key: 'LEASE', label: 'For Lease' },
             { key: '1BHK', label: '1 BHK' },
             { key: '2BHK', label: '2 BHK' },
@@ -985,14 +919,14 @@ export function PropertyDashboardScreen() {
                 const isLease = (item.listingType || item.rentLeaseType)?.toUpperCase() === 'LEASE';
                 const rawPrice = isLease ? item.leaseAmount : item.monthlyRent;
                 const price = typeof rawPrice === 'number' && rawPrice > 0 ? rawPrice : 0;
-                const priceText = price > 0 ? formatCurrency(price) : 'Price on request';
+                const priceText = price > 0 ? formatCurrency(price) : '';
                 const locationText = [item.area, item.city].filter(Boolean).join(', ') || 'Verified Location';
                 const bhk = item.bedroomType || 'Residential';
                 const rawTitle = (item.aboutProperty || '').trim();
                 const title =
                   rawTitle && rawTitle.length <= 42
                     ? rawTitle
-                    : `${bhk} ${item.propertyType || (isLease ? 'Lease Home' : 'Rental Home')}`;
+                    : `${bhk} ${item.propertyType || 'Lease Home'}`;
                 const baths = item.bathrooms ? `${item.bathrooms} Bath` : null;
                 const sqft = item.builtUpArea ? `${item.builtUpArea} sqft` : null;
                 const cardWidth = Math.min(Math.max(screenWidth - 76, 260), 296);
@@ -1024,7 +958,7 @@ export function PropertyDashboardScreen() {
                           variant="caption"
                           color="#FFFFFF"
                           style={styles.badgePillText}>
-                          {isLease ? 'FOR LEASE' : 'FOR RENT'}
+                          {'FOR LEASE'}
                         </AppText>
                       </View>
 

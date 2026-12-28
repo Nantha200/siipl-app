@@ -161,11 +161,32 @@ async function postPropertySubmission(
   path: string,
   payload: unknown,
 ): Promise<PropertySubmissionResponse> {
-  const response = await apiPost<PropertySubmissionResponse>(path, payload);
+  const response = await apiPost<PropertySubmissionResponse & { data?: Record<string, unknown>; id?: number | string; uploadToken?: string }>(path, payload);
   if (response?.success === false) {
     throw new ApiError('client', response.message || 'The property submission was not accepted.');
   }
-  return response;
+  const nested = response && typeof response === 'object' && response.data && typeof response.data === 'object'
+    ? response.data
+    : undefined;
+  const rawPropertyId =
+    response?.propertyId ??
+    response?.id ??
+    nested?.propertyId ??
+    nested?.id;
+  const resolvedPropertyId =
+    rawPropertyId !== undefined && rawPropertyId !== null && Number.isFinite(Number(rawPropertyId))
+      ? Number(rawPropertyId)
+      : undefined;
+  const resolvedUploadToken =
+    response?.ownerUploadToken ??
+    response?.uploadToken ??
+    (nested?.ownerUploadToken as string | undefined) ??
+    (nested?.uploadToken as string | undefined);
+  return {
+    ...response,
+    ...(resolvedPropertyId !== undefined ? { propertyId: resolvedPropertyId } : {}),
+    ...(resolvedUploadToken !== undefined ? { ownerUploadToken: resolvedUploadToken } : {}),
+  };
 }
 
 /**
@@ -315,9 +336,7 @@ export async function uploadSubmissionMedia(params: {
     type: params.file.type || 'image/jpeg',
   } as any);
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'multipart/form-data',
-  };
+  const headers: Record<string, string> = {};
   if (params.uploadToken) {
     headers['X-Owner-Upload-Token'] = params.uploadToken;
   }

@@ -79,6 +79,18 @@ export async function getPropertyVisitPage(
   }
   const initialResponse = await apiGet<unknown>('/property-visits');
   let { items, envelope } = getPageItems(initialResponse);
+  const normStatus = (r: PropertyVisitRecord) =>
+    String(r.status ?? r.visitStatus ?? '').toUpperCase().replace(/[\s-]+/g, '_');
+  const filterByStatus = (list: PropertyVisitRecord[]) => {
+    if (!normalizedStatus) return list;
+    return list.filter(r => {
+      const s = normStatus(r);
+      if (normalizedStatus === 'REQUESTED') return ['REQUESTED', 'PENDING'].includes(s);
+      if (normalizedStatus === 'RESCHEDULED') return s.includes('RESCHED');
+      if (normalizedStatus === 'CANCELLED') return ['CANCELLED', 'REJECTED'].includes(s);
+      return s === normalizedStatus;
+    });
+  };
   const hasServerPagination = Boolean(
     envelope && (
       envelope.totalElements !== undefined ||
@@ -98,13 +110,14 @@ export async function getPropertyVisitPage(
     });
     ({ items, envelope } = getPageItems(pageResponse));
   } else if (!hasServerPagination) {
-    const totalElements = items.length;
+    const filtered = filterByStatus(items);
+    const totalElements = filtered.length;
     return {
-      items: items.slice(page * size, (page + 1) * size),
+      items: filtered.slice(page * size, (page + 1) * size),
       page,
       size,
       totalElements,
-      totalPages: Math.ceil(totalElements / size),
+      totalPages: Math.max(1, Math.ceil(totalElements / size)),
       isPaged: true,
     };
   }
@@ -138,7 +151,7 @@ export async function getPropertyVisitCounts(): Promise<PropertyVisitCounts> {
       total: records.length,
       requested: records.filter(r => ['PENDING', 'REQUESTED'].includes(norm(r))).length,
       confirmed: records.filter(r => norm(r) === 'CONFIRMED').length,
-      rescheduled: records.filter(r => norm(r) === 'RESCHEDULED').length,
+      rescheduled: records.filter(r => norm(r).includes('RESCHED')).length,
       completed: records.filter(r => norm(r) === 'COMPLETED').length,
       cancelled: records.filter(r => ['CANCELLED', 'REJECTED'].includes(norm(r))).length,
       errors: [],
@@ -151,7 +164,7 @@ export async function getPropertyVisitCounts(): Promise<PropertyVisitCounts> {
         total: page.totalElements ?? records.length,
         requested: records.filter(r => ['PENDING', 'REQUESTED'].includes(norm(r))).length,
         confirmed: records.filter(r => norm(r) === 'CONFIRMED').length,
-        rescheduled: records.filter(r => norm(r) === 'RESCHEDULED').length,
+        rescheduled: records.filter(r => norm(r).includes('RESCHED')).length,
         completed: records.filter(r => norm(r) === 'COMPLETED').length,
         cancelled: records.filter(r => ['CANCELLED', 'REJECTED'].includes(norm(r))).length,
         errors: [],

@@ -3,6 +3,7 @@ import {
   Animated,
   FlatList,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -39,6 +40,73 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
 type ListingMode = 'ALL' | 'RENT' | 'LEASE';
 type SortMode = 'FEATURED' | 'LOW_TO_HIGH' | 'HIGH_TO_LOW';
 
+const SORT_OPTIONS: Array<{ key: SortMode; label: string }> = [
+  { key: 'FEATURED', label: 'Featured' },
+  { key: 'LOW_TO_HIGH', label: 'Price: Low → High' },
+  { key: 'HIGH_TO_LOW', label: 'Price: High → Low' },
+];
+
+const FILTER_PROPERTY_TYPES = [
+  'Apartment',
+  'Independent House',
+  'Villa',
+  'Standalone Lease Property',
+] as const;
+
+const FILTER_BEDROOMS = ['1 RK', '1 BHK', '2 BHK', '3 BHK', '4 BHK'] as const;
+
+const FILTER_DEPOSIT_RANGES = [
+  { key: 'UNDER_1L', label: 'Under ₹1,00,000', min: 0, max: 100000 },
+  { key: '5L_10L', label: '₹5,00,000 – ₹10,00,000', min: 500000, max: 1000000 },
+  { key: '10L_15L', label: '₹10,00,000 – ₹15,00,000', min: 1000000, max: 1500000 },
+  { key: 'ABOVE_15L', label: 'Above ₹15,00,000', min: 1500000, max: Number.POSITIVE_INFINITY },
+] as const;
+
+const FILTER_AREA_RANGES = [
+  { key: 'UNDER_500', label: 'Under 500 sq.ft', min: 0, max: 500 },
+  { key: '500_1000', label: '500 – 1,000 sq.ft', min: 500, max: 1000 },
+  { key: '1000_1500', label: '1,000 – 1,500 sq.ft', min: 1000, max: 1500 },
+  { key: '1500_2500', label: '1,500 – 2,500 sq.ft', min: 1500, max: 2500 },
+  { key: 'ABOVE_2500', label: 'Above 2,500 sq.ft', min: 2500, max: Number.POSITIVE_INFINITY },
+] as const;
+
+const FILTER_PREFERRED_FOR = ['Boys', 'Girls', 'Families'] as const;
+const FILTER_FURNISHING = ['Unfurnished', 'Semi-furnished', 'Fully furnished'] as const;
+const FILTER_AMENITIES = [
+  'Lift / Elevator',
+  'Car Parking',
+  'Bike Parking',
+  '24×7 Water Supply',
+  'Power Backup',
+  'Security',
+  'CCTV',
+  'Gated Community',
+  'Gym',
+  'Swimming Pool',
+  "Children's Play Area",
+  'Garden',
+  'Clubhouse',
+  'Wi-Fi',
+  'Air Conditioning',
+  'Modular Kitchen',
+  'Wardrobe',
+  'Balcony',
+  'Attached Bathroom',
+  'Washing Machine',
+  'Refrigerator',
+  'Water Heater',
+  'RO Water Purifier',
+  'Intercom',
+  'Fire Safety',
+  'Visitor Parking',
+  'Housekeeping',
+  'Rainwater Harvesting',
+  'Solar Water Heater',
+  'Pet Friendly',
+] as const;
+
+const FILTER_NEARBY = ['Tech Parks', 'Schools', 'Hospitals'] as const;
+
 export function LeaseListingsScreen() {
   const insets = useSafeAreaInsets();
   const nav = useNavigation<Nav>();
@@ -63,7 +131,50 @@ export function LeaseListingsScreen() {
   const [listingMode, setListingMode] = useState<ListingMode>(hasStackHeader ? 'LEASE' : 'ALL');
   const [selectedType, setSelectedType] = useState('ALL');
   const [sortMode, setSortMode] = useState<SortMode>('FEATURED');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(
+    ((route.params as { searchQuery?: string } | undefined)?.searchQuery ?? ''),
+  );
+  useEffect(() => {
+    const incoming = (route.params as { searchQuery?: string } | undefined)?.searchQuery;
+    if (typeof incoming === 'string') {
+      setSearchQuery(incoming);
+    }
+  }, [route.params]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [selectedBedrooms, setSelectedBedrooms] = useState<string[]>([]);
+  const [selectedDepositKey, setSelectedDepositKey] = useState<string | null>(null);
+  const [selectedAreaKey, setSelectedAreaKey] = useState<string | null>(null);
+  const [selectedPreferredFor, setSelectedPreferredFor] = useState<string[]>([]);
+  const [selectedFurnishing, setSelectedFurnishing] = useState<string[]>([]);
+  const [selectedAmenities, setSelectedAmenities] = useState<string[]>([]);
+  const [selectedNearby, setSelectedNearby] = useState<string[]>([]);
+
+  const toggleMulti = (setter: React.Dispatch<React.SetStateAction<string[]>>, value: string) => {
+    setter(prev => (prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]));
+  };
+
+  const clearAllFilters = () => {
+    setSelectedType('ALL');
+    setSortMode('FEATURED');
+    setSelectedBedrooms([]);
+    setSelectedDepositKey(null);
+    setSelectedAreaKey(null);
+    setSelectedPreferredFor([]);
+    setSelectedFurnishing([]);
+    setSelectedAmenities([]);
+    setSelectedNearby([]);
+  };
+
+  const activeFilterCount =
+    (selectedType !== 'ALL' ? 1 : 0) +
+    (sortMode !== 'FEATURED' ? 1 : 0) +
+    selectedBedrooms.length +
+    (selectedDepositKey ? 1 : 0) +
+    (selectedAreaKey ? 1 : 0) +
+    selectedPreferredFor.length +
+    selectedFurnishing.length +
+    selectedAmenities.length +
+    selectedNearby.length;
 
   const { data: properties, loading, error, reload } = useAsync<RentProperty[]>(
     () => (hasStackHeader ? getLeaseProperties() : getAllRentalListings()),
@@ -111,6 +222,67 @@ export function LeaseListingsScreen() {
       );
     }
 
+    if (selectedBedrooms.length > 0) {
+      list = list.filter(p => {
+        const b = String(p.bedroomType || '').toLowerCase().replace(/\s+/g, '');
+        return selectedBedrooms.some(sel => b.includes(sel.toLowerCase().replace(/\s+/g, '')));
+      });
+    }
+
+    if (selectedDepositKey) {
+      const range = FILTER_DEPOSIT_RANGES.find(r => r.key === selectedDepositKey);
+      if (range) {
+        list = list.filter(p => {
+          const amt = Number(p.depositAmount ?? p.leaseAmount ?? p.monthlyRent ?? 0);
+          return amt >= range.min && amt <= range.max;
+        });
+      }
+    }
+
+    if (selectedAreaKey) {
+      const range = FILTER_AREA_RANGES.find(r => r.key === selectedAreaKey);
+      if (range) {
+        list = list.filter(p => {
+          const sqft = Number(p.builtUpAreaSqft ?? p.areaSqft ?? 0);
+          return sqft >= range.min && sqft <= range.max;
+        });
+      }
+    }
+
+    if (selectedPreferredFor.length > 0) {
+      list = list.filter(p => {
+        const pref = String(p.preferredFor ?? '').toLowerCase();
+        return selectedPreferredFor.some(sel => pref.includes(sel.toLowerCase().replace(/s$/, '')));
+      });
+    }
+
+    if (selectedFurnishing.length > 0) {
+      list = list.filter(p => {
+        const furn = String(p.furnishing ?? '').toLowerCase();
+        return selectedFurnishing.some(sel => furn.includes(sel.toLowerCase().replace('-', ' ')) || furn.includes(sel.toLowerCase()));
+      });
+    }
+
+    if (selectedAmenities.length > 0) {
+      list = list.filter(p => {
+        const haystack = [
+          Array.isArray(p.amenities) ? p.amenities.join(' ') : String(p.amenities ?? ''),
+          p.description ?? '',
+        ].join(' ').toLowerCase();
+        return selectedAmenities.every(sel => haystack.includes(sel.toLowerCase().split('/')[0].trim()));
+      });
+    }
+
+    if (selectedNearby.length > 0) {
+      list = list.filter(p => {
+        const haystack = [
+          Array.isArray(p.nearbyFacilities) ? p.nearbyFacilities.join(' ') : String(p.nearbyFacilities ?? ''),
+          p.description ?? '',
+        ].join(' ').toLowerCase();
+        return selectedNearby.every(sel => haystack.includes(sel.toLowerCase().replace(/s$/, '')));
+      });
+    }
+
     if (searchQuery.trim().length > 0) {
       const q = searchQuery.toLowerCase().trim();
       list = list.filter(p => {
@@ -133,7 +305,19 @@ export function LeaseListingsScreen() {
     }
 
     return list;
-  }, [modeScopedProperties, selectedType, searchQuery, sortMode]);
+  }, [
+    modeScopedProperties,
+    selectedType,
+    selectedBedrooms,
+    selectedDepositKey,
+    selectedAreaKey,
+    selectedPreferredFor,
+    selectedFurnishing,
+    selectedAmenities,
+    selectedNearby,
+    searchQuery,
+    sortMode,
+  ]);
 
   const cycleSortMode = () => {
     setSortMode(prev =>
@@ -164,7 +348,7 @@ export function LeaseListingsScreen() {
               </AppText>
             </View>
             <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle}>
-              {hasStackHeader ? 'Lease Properties' : 'Explore Homes'}
+              Explore Homes
             </AppText>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -181,7 +365,7 @@ export function LeaseListingsScreen() {
             {isOwner ? (
               <Pressable
                 style={styles.postBtn}
-                onPress={() => nav.navigate('RentalSubmit', { initialLookingFor: listingMode === 'RENT' ? 'RENT' : 'LEASE' })}
+                onPress={() => nav.navigate('RentalSubmit', { initialLookingFor: 'LEASE' })}
                 accessibilityRole="button"
                 accessibilityLabel="List Your Property">
                 <Icon name="plusCircle" size={14} color="#17365D" />
@@ -191,13 +375,13 @@ export function LeaseListingsScreen() {
               </Pressable>
             ) : (
               <Pressable
-                style={styles.sortPill}
-                onPress={cycleSortMode}
+                style={[styles.sortPill, activeFilterCount > 0 && { backgroundColor: '#940106', borderColor: '#940106' }]}
+                onPress={() => setFiltersOpen(true)}
                 accessibilityRole="button"
-                accessibilityLabel="Change sort order">
+                accessibilityLabel="Open filters and sort">
                 <Icon name="sliders" size={13} color="#FFFFFF" />
                 <AppText variant="caption" color="#FFFFFF" style={styles.sortPillText}>
-                  {sortMode === 'FEATURED' ? 'Sort' : sortMode === 'LOW_TO_HIGH' ? 'Price ↑' : 'Price ↓'}
+                  {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
                 </AppText>
               </Pressable>
             )}
@@ -224,37 +408,6 @@ export function LeaseListingsScreen() {
             </Pressable>
           ) : null}
         </View>
-
-        {/* Rent / Lease / All Mode Segmented Bar when in Explore Tab */}
-        {!hasStackHeader ? (
-          <View style={styles.modeSegmentRow}>
-            {([
-              { id: 'ALL' as const, label: `All (${availableProperties.length})` },
-              { id: 'RENT' as const, label: `Rent (${rentCount})` },
-              { id: 'LEASE' as const, label: `Lease (${leaseCount})` },
-            ]).map(seg => {
-              const active = listingMode === seg.id;
-              return (
-                <Pressable
-                  key={seg.id}
-                  onPress={() => {
-                    setListingMode(seg.id);
-                    setSelectedType('ALL');
-                  }}
-                  style={[styles.modeSegmentPill, active && styles.modeSegmentPillActive]}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}>
-                  <AppText
-                    variant="caption"
-                    color={active ? '#17365D' : '#CBD5E1'}
-                    style={[styles.modeSegmentText, active && styles.modeSegmentTextActive]}>
-                    {seg.label}
-                  </AppText>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
       </View>
 
       {/* Filter Chips Strip + Results Bar */}
@@ -335,6 +488,11 @@ export function LeaseListingsScreen() {
         <FlatList
           data={filtered}
           keyExtractor={item => `${item.listingType || 'PROP'}-${item.id}`}
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: Math.max(insets.bottom, 12) + 92 },
@@ -392,9 +550,9 @@ export function LeaseListingsScreen() {
 
             const imgUrl = (directImage ? rentMediaUrl(directImage) : resolvedFromMedia) || '';
             const primaryPrice = isLease
-              ? item.leaseAmount || item.monthlyRent
-              : item.monthlyRent || item.leaseAmount;
-            const priceStr = primaryPrice ? formatCurrency(primaryPrice) : 'On request';
+              ? item.leaseAmount || item.depositAmount || (item as any).securityDeposit || item.monthlyRent
+              : item.monthlyRent || item.depositAmount || (item as any).securityDeposit || item.leaseAmount;
+            const priceStr = primaryPrice ? formatCurrency(primaryPrice) : '';
             const locationStr = [item.area, item.city].filter(Boolean).join(', ') || 'Bengaluru';
             const titleStr =
               item.aboutProperty ||
@@ -402,7 +560,7 @@ export function LeaseListingsScreen() {
               `${item.bedroomType || ''} ${item.propertyType || 'Property'}`.trim() ||
               'Verified Residence';
             const bhkLabel = item.bedroomType || (item.noOfBedrooms ? `${item.noOfBedrooms} BHK` : null);
-            const durationStr = isLease ? (item.leaseDuration || item.depositDuration || 'Fixed Lease') : 'Monthly Rent';
+            const durationStr = isLease ? (item.leaseDuration || item.depositDuration || 'Fixed Lease') : 'Lease';
 
             return (
               <Pressable
@@ -482,14 +640,6 @@ export function LeaseListingsScreen() {
                       <AppText variant="h3" color="#17365D" style={styles.priceText} numberOfLines={1}>
                         {priceStr}
                       </AppText>
-                      <AppText variant="caption" color="#64748B" style={styles.priceDurationText}>
-                        {isLease ? ' /lease' : ' /month'}
-                      </AppText>
-                    </View>
-                    <View style={styles.durationPill}>
-                      <AppText variant="caption" color="#17365D" style={styles.durationLabel} numberOfLines={1}>
-                        {durationStr}
-                      </AppText>
                     </View>
                   </View>
 
@@ -534,11 +684,11 @@ export function LeaseListingsScreen() {
                       <View style={styles.nbSpecIconRow}>
                         <Icon name="home" size={11} color="#0F172A" />
                         <AppText variant="label" color="#0F172A" numberOfLines={1}>
-                          {item.furnishingType || durationStr}
+                          {item.furnishingType || 'Standard'}
                         </AppText>
                       </View>
                       <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                        {item.furnishingType ? 'Furnishing' : 'Term'}
+                        Furnishing
                       </AppText>
                     </View>
                   </View>
@@ -592,6 +742,182 @@ export function LeaseListingsScreen() {
         />
       )}
       </Screen>
+
+      {/* NoBroker-Style Filters & Sort Bottom Sheet Modal */}
+      <Modal
+        visible={filtersOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFiltersOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: '#FFFFFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '88%', paddingTop: 14, paddingBottom: Math.max(insets.bottom, 14) }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+              <View>
+                <AppText variant="h3" color="#0F172A" style={{ fontWeight: '800' }}>Filters &amp; Sort</AppText>
+                <AppText variant="caption" color="#64748B">{filtered.length} properties matching</AppText>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {activeFilterCount > 0 ? (
+                  <Pressable onPress={clearAllFilters} hitSlop={8}>
+                    <AppText variant="caption" color="#940106" style={{ fontWeight: '700' }}>Reset all</AppText>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={() => setFiltersOpen(false)} style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="x" size={18} color="#475569" />
+                </Pressable>
+              </View>
+            </View>
+
+            <ScrollView contentContainerStyle={{ padding: 18, gap: 18 }} showsVerticalScrollIndicator={false}>
+              {/* Sort */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Sort by</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {SORT_OPTIONS.map(opt => {
+                    const active = sortMode === opt.key;
+                    return (
+                      <Pressable key={opt.key} onPress={() => setSortMode(opt.key)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{opt.label}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Property Type */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Property type</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_PROPERTY_TYPES.map(pt => {
+                    const active = selectedType.toLowerCase() === pt.toLowerCase();
+                    return (
+                      <Pressable key={pt} onPress={() => setSelectedType(active ? 'ALL' : pt)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#940106' : '#CBD5E1', backgroundColor: active ? '#940106' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{pt}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Bedrooms */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Bedrooms</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_BEDROOMS.map(b => {
+                    const active = selectedBedrooms.includes(b);
+                    return (
+                      <Pressable key={b} onPress={() => toggleMulti(setSelectedBedrooms, b)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{b}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Deposit */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Deposit</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_DEPOSIT_RANGES.map(r => {
+                    const active = selectedDepositKey === r.key;
+                    return (
+                      <Pressable key={r.key} onPress={() => setSelectedDepositKey(active ? null : r.key)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{r.label}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Area */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Area</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_AREA_RANGES.map(r => {
+                    const active = selectedAreaKey === r.key;
+                    return (
+                      <Pressable key={r.key} onPress={() => setSelectedAreaKey(active ? null : r.key)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{r.label}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Preferred for */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Preferred for</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_PREFERRED_FOR.map(pf => {
+                    const active = selectedPreferredFor.includes(pf);
+                    return (
+                      <Pressable key={pf} onPress={() => toggleMulti(setSelectedPreferredFor, pf)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{pf}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Furnishing */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Furnishing</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_FURNISHING.map(f => {
+                    const active = selectedFurnishing.includes(f);
+                    return (
+                      <Pressable key={f} onPress={() => toggleMulti(setSelectedFurnishing, f)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{f}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Property Amenities */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Property Amenities</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_AMENITIES.map(a => {
+                    const active = selectedAmenities.includes(a);
+                    return (
+                      <Pressable key={a} onPress={() => toggleMulti(setSelectedAmenities, a)} style={{ paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: active ? '#940106' : '#CBD5E1', backgroundColor: active ? '#FEF2F2' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#940106' : '#334155'} style={{ fontWeight: active ? '700' : '500', fontSize: 12 }}>{a}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Nearby Facilities */}
+              <View style={{ gap: 8 }}>
+                <AppText variant="label" color="#0F172A" style={{ fontWeight: '700' }}>Nearby Facilities</AppText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {FILTER_NEARBY.map(n => {
+                    const active = selectedNearby.includes(n);
+                    return (
+                      <Pressable key={n} onPress={() => toggleMulti(setSelectedNearby, n)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: active ? '#17365D' : '#CBD5E1', backgroundColor: active ? '#17365D' : '#FFFFFF' }}>
+                        <AppText variant="caption" color={active ? '#FFFFFF' : '#334155'} style={{ fontWeight: '600' }}>{n}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 18, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
+              <Pressable onPress={clearAllFilters} style={{ height: 44, paddingHorizontal: 18, borderRadius: 10, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' }}>
+                <AppText variant="label" color="#334155" style={{ fontWeight: '700' }}>Clear</AppText>
+              </Pressable>
+              <Pressable onPress={() => setFiltersOpen(false)} style={{ flex: 1, height: 44, borderRadius: 10, backgroundColor: '#17365D', alignItems: 'center', justifyContent: 'center' }}>
+                <AppText variant="label" color="#FFFFFF" style={{ fontWeight: '700' }}>
+                  Show {filtered.length} Properties
+                </AppText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

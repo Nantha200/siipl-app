@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   ScrollView,
+  ScrollViewInstance,
   StyleSheet,
   TextInput,
   View,
@@ -64,9 +66,12 @@ export function OwnerVerificationScreen() {
   const [showRegistrationSuccess, setShowRegistrationSuccess] = useState<boolean>(Boolean(isNewlyRegistered));
 
   // Selected Delivery Channel: 'MOBILE' | 'EMAIL'
-  // When arriving from registration, the backend defaults to dispatching an Email OTP.
+  const routeChannel = (route.params as { verificationMethod?: VerificationChannel; channel?: VerificationChannel } | undefined)?.verificationMethod
+    ?? (route.params as { verificationMethod?: VerificationChannel; channel?: VerificationChannel } | undefined)?.channel;
   const [selectedChannel, setSelectedChannel] = useState<VerificationChannel>(
-    (initialEmail && initialEmail.includes('@')) ? 'EMAIL' : 'MOBILE',
+    routeChannel === 'MOBILE' || routeChannel === 'EMAIL'
+      ? routeChannel
+      : (initialEmail && initialEmail.includes('@')) ? 'EMAIL' : 'MOBILE',
   );
 
   // Popup Modal visibility: Only show if neither mobile nor email was provided
@@ -101,9 +106,33 @@ export function OwnerVerificationScreen() {
 
   // Refs for auto-advancing OTP digits
   const otpInputs = useRef<any[]>([]);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   // Fade animation for success
   const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      e => {
+        setKeyboardHeight(e.endCoordinates.height);
+        setTimeout(() => {
+          scrollRef.current?.scrollTo({ y: 120, animated: true });
+        }, 80);
+      },
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => {
+        setKeyboardHeight(0);
+      },
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   // Mask display phone & email for privacy
   const maskedPhone =
@@ -621,11 +650,18 @@ export function OwnerVerificationScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 32, 48) },
+          {
+            paddingBottom:
+              keyboardHeight > 0
+                ? keyboardHeight + 48
+                : Math.max(insets.bottom + 32, 48),
+          },
         ]}
-        keyboardShouldPersistTaps="handled">
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
         {/* Header Banner */}
         <View style={styles.header}>
           <View style={styles.badgeRow}>

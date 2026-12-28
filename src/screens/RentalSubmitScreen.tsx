@@ -39,7 +39,17 @@ type Route = RouteProp<RootStackParamList, 'RentalSubmit'>;
 export function RentalSubmitScreen() {
   const nav = useNavigation<Nav>();
   const route = useRoute<Route>();
-  const initialLookingFor = route.params?.initialLookingFor || route.params?.lookingFor || 'RENT';
+  React.useLayoutEffect(() => {
+    nav.setOptions({
+      headerStyle: { backgroundColor: '#17365D' },
+      headerTintColor: '#FFFFFF',
+      headerShadowVisible: false,
+      headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' },
+      statusBarBackgroundColor: '#17365D',
+      statusBarStyle: 'light',
+    });
+  }, [nav]);
+  const initialLookingFor = 'LEASE';
   const [currentSession, setCurrentSession] = useState(sessionStore.getSession());
   useEffect(() => sessionStore.subscribe(setCurrentSession), []);
   const canSubmitListing = Boolean(
@@ -79,15 +89,17 @@ export function RentalSubmitScreen() {
     areaSqft: '',
     depositAmount: '',
     monthlyRent: '',
-    depositDuration: '11 Months',
+    depositDuration: '',
     availableFrom: '',
     availableUntil: '',
     facingDirection: 'East',
   });
 
-  // Property photo URIs selected by owner
+  // Property photo & video URIs selected by owner
   const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [videoUrls, setVideoUrls] = useState<Array<{ uri: string; name: string; type: string }>>([]);
   const [mediaUploadFailureCount, setMediaUploadFailureCount] = useState(0);
+  const [ownerConfirmed, setOwnerConfirmed] = useState(false);
 
   const [errors, setErrors] = useState<FieldErrors>({});
 
@@ -104,6 +116,43 @@ export function RentalSubmitScreen() {
       }
     });
   }, []);
+
+  // Pick property video(s) from Device Gallery
+  const handlePickVideo = async () => {
+    try {
+      const result = await launchImageLibrary({
+        mediaType: 'video',
+        selectionLimit: 2,
+      });
+
+      if (result.didCancel) return;
+      if (result.errorCode) {
+        Alert.alert('Video Error', `[${result.errorCode}] ${result.errorMessage || 'Failed to select video.'}`);
+        return;
+      }
+
+      if (result.assets && result.assets.length > 0) {
+        const newVideos = result.assets
+          .filter((a: Asset): a is Asset & { uri: string } => typeof a.uri === 'string' && a.uri.length > 0)
+          .map((a, idx) => ({
+            uri: a.uri,
+            name: a.fileName || `property-video-${Date.now()}-${idx + 1}.mp4`,
+            type: a.type || 'video/mp4',
+          }))
+          .filter(v => !videoUrls.some(existing => existing.uri === v.uri));
+
+        if (newVideos.length > 0) {
+          setVideoUrls(prev => [...prev, ...newVideos]);
+        }
+      }
+    } catch (err: any) {
+      console.warn('Video picker error:', err);
+      Alert.alert(
+        'Unable to open video library',
+        (err && err.message) || 'Failed to open video picker.',
+      );
+    }
+  };
 
   // Pick from Device Gallery / Photos
   const handlePickFromGallery = async () => {
@@ -193,8 +242,9 @@ export function RentalSubmitScreen() {
     async (payload: RentalSubmissionPayload) => {
       const res = await submitRentalProperty(payload);
 
-      // If owner provided photos and API returned propertyId & uploadToken, upload each media
-      if (res && res.propertyId && imageUrls.length > 0) {
+      // If owner provided photos/videos and API returned propertyId & uploadToken, upload each media
+      const totalMedia = imageUrls.length + videoUrls.length;
+      if (res && res.propertyId && totalMedia > 0) {
         let failures = 0;
         for (let i = 0; i < imageUrls.length; i++) {
           try {
@@ -211,13 +261,37 @@ export function RentalSubmitScreen() {
               mediaType: 'IMAGE',
               isPrimary: i === 0,
             });
-          } catch {
+          } catch (uploadErr) {
+            console.warn('[RentalSubmit] Image upload failed:', res.propertyId, uploadErr);
+            failures += 1;
+          }
+        }
+        for (let i = 0; i < videoUrls.length; i++) {
+          try {
+            const vid = videoUrls[i];
+            await uploadSubmissionMedia({
+              propertyId: res.propertyId,
+              isLease: payload.provider.lookingFor === 'LEASE',
+              file: {
+                uri: vid.uri,
+                name: vid.name,
+                type: vid.type,
+              },
+              uploadToken: res.ownerUploadToken,
+              mediaType: 'VIDEO',
+              isPrimary: false,
+            });
+          } catch (uploadErr) {
+            console.warn('[RentalSubmit] Video upload failed:', res.propertyId, uploadErr);
             failures += 1;
           }
         }
         setMediaUploadFailureCount(failures);
       } else {
-        setMediaUploadFailureCount(imageUrls.length);
+        if (totalMedia > 0) {
+          console.warn('[RentalSubmit] Missing propertyId from submit response:', res);
+        }
+        setMediaUploadFailureCount(totalMedia);
       }
 
       return res;
@@ -394,36 +468,11 @@ export function RentalSubmitScreen() {
           </AppText>
         </View>
         <AppText variant="h1" color={colors.ink} style={styles.headerTitle}>
-          List Rental or Lease
+          List for Property
         </AppText>
         <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
           Connect with vetted tenants and corporate leases with zero commission.
         </AppText>
-      </View>
-
-      {/* Listing Type Switcher (RENT vs LEASE) */}
-      <View style={styles.typeSelectorRow}>
-        <Pressable
-          style={[styles.typeOption, isRent && styles.typeOptionActive]}
-          onPress={() => setProvider(p => ({ ...p, lookingFor: 'RENT' }))}
-          accessibilityRole="button"
-          accessibilityLabel="Post for Monthly Rent">
-          <Icon name="key" size={18} color={isRent ? colors.white : colors.body} />
-          <AppText variant="label" color={isRent ? colors.white : colors.ink} style={styles.typeOptionText}>
-            Monthly Rent
-          </AppText>
-        </Pressable>
-
-        <Pressable
-          style={[styles.typeOption, !isRent && styles.typeOptionActive]}
-          onPress={() => setProvider(p => ({ ...p, lookingFor: 'LEASE' }))}
-          accessibilityRole="button"
-          accessibilityLabel="Post for Long-term Lease">
-          <Icon name="fileText" size={18} color={!isRent ? colors.white : colors.body} />
-          <AppText variant="label" color={!isRent ? colors.white : colors.ink} style={styles.typeOptionText}>
-            Long-term Lease
-          </AppText>
-        </Pressable>
       </View>
 
       {/* Backend Status / Notice */}
@@ -519,6 +568,27 @@ export function RentalSubmitScreen() {
           <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
             2. Property Specifications
           </AppText>
+        </View>
+
+        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+          Property Type <AppText color={colors.error}>*</AppText>
+        </AppText>
+        <View style={{ flexDirection: 'row', gap: 10, marginBottom: spacing.md }}>
+          {(['LEASE', 'RENT'] as const).map(lt => {
+            const active = provider.lookingFor === lt;
+            return (
+              <Pressable
+                key={lt}
+                style={[styles.chip, { flex: 1, alignItems: 'center', paddingVertical: 10 }, active && styles.chipActive]}
+                onPress={() => setProvider(p => ({ ...p, lookingFor: lt }))}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}>
+                <AppText variant="caption" color={active ? colors.white : colors.body} style={[styles.chipText, { fontWeight: '700' }]}>
+                  {lt === 'LEASE' ? 'Lease' : 'Rent'}
+                </AppText>
+              </Pressable>
+            );
+          })}
         </View>
 
         <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
@@ -748,19 +818,49 @@ export function RentalSubmitScreen() {
         )}
 
         <TextField
-          label="Amenities (comma separated)"
-          placeholder="e.g. Lift, Covered Car Parking, 24/7 Security, Power Backup"
-          value={prop.amenities}
-          onChangeText={t => setProp(p => ({ ...p, amenities: t }))}
+          label="Available From Date"
+          placeholder="YYYY-MM-DD"
+          pickerMode="date"
+          value={prop.availableFrom}
+          onChangeText={t => setProp(p => ({ ...p, availableFrom: t }))}
         />
 
         <TextField
-          label="Description / Special Highlights"
-          placeholder="Mention floor number, nearby landmarks, metro access..."
+          label="Available Until Date"
+          placeholder="YYYY-MM-DD"
+          pickerMode="date"
+          value={prop.availableUntil}
+          onChangeText={t => setProp(p => ({ ...p, availableUntil: t }))}
+        />
+
+        <TextField
+          label={`Amenities (${prop.amenities.length}/300)`}
+          placeholder="e.g. Lift, Covered Car Parking, 24/7 Security, Power Backup"
+          maxLength={300}
           multiline
-          numberOfLines={3}
+          numberOfLines={2}
+          value={prop.amenities}
+          onChangeText={t => setProp(p => ({ ...p, amenities: t.slice(0, 300) }))}
+        />
+
+        <TextField
+          label={`About the Property (${prop.aboutProperty.length}/300)`}
+          placeholder="Short summary about the property..."
+          maxLength={300}
+          multiline
+          numberOfLines={2}
+          value={prop.aboutProperty}
+          onChangeText={t => setProp(p => ({ ...p, aboutProperty: t.slice(0, 300) }))}
+        />
+
+        <TextField
+          label={`Full Description (${prop.description.length}/1000)`}
+          placeholder="Mention floor number, nearby landmarks, metro access..."
+          maxLength={1000}
+          multiline
+          numberOfLines={4}
           value={prop.description}
-          onChangeText={t => setProp(p => ({ ...p, description: t }))}
+          onChangeText={t => setProp(p => ({ ...p, description: t.slice(0, 1000) }))}
         />
       </Card>
 
@@ -817,6 +917,61 @@ export function RentalSubmitScreen() {
             </View>
           </Pressable>
         </View>
+
+        <Pressable
+          style={[styles.uploadActionBtn, { marginTop: 10, width: '100%' }]}
+          onPress={handlePickVideo}
+          accessibilityRole="button"
+          accessibilityLabel="Upload property video">
+          <View style={styles.uploadIconCircle}>
+            <Icon name="video" size={20} color={colors.primary} />
+          </View>
+          <View style={styles.uploadActionTextWrap}>
+            <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
+              Upload Video (Optional)
+            </AppText>
+            <AppText variant="caption" color={colors.muted}>
+              Select up to 2 property walkthrough videos
+            </AppText>
+          </View>
+        </Pressable>
+
+        {videoUrls.length > 0 ? (
+          <View style={{ marginTop: 10, gap: 6 }}>
+            <AppText variant="caption" color={colors.body} style={{ fontWeight: '700' }}>
+              Attached Videos ({videoUrls.length})
+            </AppText>
+            {videoUrls.map((vid, idx) => (
+              <View
+                key={vid.uri}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  backgroundColor: '#F8FAFC',
+                }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                  <Icon name="video" size={16} color={colors.primary} />
+                  <AppText variant="caption" color={colors.ink} numberOfLines={1} style={{ flex: 1, fontWeight: '600' }}>
+                    {vid.name || `Video ${idx + 1}`}
+                  </AppText>
+                </View>
+                <Pressable
+                  onPress={() => setVideoUrls(prev => prev.filter(item => item.uri !== vid.uri))}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove video">
+                  <Icon name="x" size={16} color={colors.error} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         {errors.images && (
           <AppText variant="caption" color={colors.error} style={styles.uploadErrorText}>
@@ -877,11 +1032,46 @@ export function RentalSubmitScreen() {
         )}
       </Card>
 
+      {/* Owner Confirmation Checklist */}
+      <Pressable
+        onPress={() => setOwnerConfirmed(prev => !prev)}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'flex-start',
+          gap: 10,
+          padding: 14,
+          marginBottom: spacing.md,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: ownerConfirmed ? '#940106' : '#CBD5E1',
+          backgroundColor: ownerConfirmed ? '#FEF2F2' : '#FFFFFF',
+        }}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: ownerConfirmed }}>
+        <View
+          style={{
+            width: 22,
+            height: 22,
+            borderRadius: 6,
+            borderWidth: 1.5,
+            borderColor: ownerConfirmed ? '#940106' : '#94A3B8',
+            backgroundColor: ownerConfirmed ? '#940106' : '#FFFFFF',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginTop: 1,
+          }}>
+          {ownerConfirmed ? <Icon name="check" size={14} color="#FFFFFF" strokeWidth={3} /> : null}
+        </View>
+        <AppText variant="body" color={colors.ink} style={{ flex: 1, fontSize: 13, lineHeight: 19 }}>
+          I confirm that I am the property owner or legally authorised to list this property.
+        </AppText>
+      </Pressable>
+
       {/* Final Submit Action */}
       <Button
-        label={submitting ? 'Submitting Property & Photos...' : `Submit ${isRent ? 'Rental' : 'Lease'} Property`}
+        label={submitting ? 'Submitting Property & Media...' : `Submit ${isRent ? 'Rental' : 'Lease'} Property`}
         loading={submitting}
-        disabled={submitting}
+        disabled={submitting || !ownerConfirmed}
         style={styles.submitBtn}
         onPress={handleSubmit}
       />

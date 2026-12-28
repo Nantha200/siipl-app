@@ -458,36 +458,30 @@ export function WelcomePopup({
           </Animated.View>
 
           {/* =================================================================== */}
-          {/* 8. INTERACTIVE RENT CARD HOTSPOT */}
+          {/* 8. SINGLE LEASE ACTION CARD (matches updated mockup, no Rent card)  */}
           {/* =================================================================== */}
           <Animated.View
             style={[
-              styles.rentCardHotspot,
-              { transform: [{ scale: rentPressScale }] },
-            ]}>
-            <Pressable
-              style={styles.fullCardHitArea}
-              onPress={handlePressRent}
-              accessibilityRole="button"
-              accessibilityLabel="Find construction properties for rent">
-              <View style={styles.arrowPulseRent} />
-            </Pressable>
-          </Animated.View>
-
-          {/* =================================================================== */}
-          {/* 9. INTERACTIVE LEASE CARD HOTSPOT */}
-          {/* =================================================================== */}
-          <Animated.View
-            style={[
-              styles.leaseCardHotspot,
+              styles.singleLeaseCardWrap,
               { transform: [{ scale: leasePressScale }] },
             ]}>
             <Pressable
-              style={styles.fullCardHitArea}
+              style={styles.singleLeaseCard}
               onPress={handlePressLease}
               accessibilityRole="button"
               accessibilityLabel="Explore construction properties for lease">
-              <View style={styles.arrowPulseLease} />
+              <View style={styles.singleLeaseIconCircle}>
+                <AppText style={styles.singleLeaseIconEmoji}>🏢</AppText>
+              </View>
+              <View style={styles.singleLeaseTextCol}>
+                <AppText style={styles.singleLeaseTitle}>Lease</AppText>
+                <AppText style={styles.singleLeaseSubtitle} numberOfLines={2}>
+                  Explore construction properties for lease.
+                </AppText>
+              </View>
+              <View style={styles.singleLeaseArrowCircle}>
+                <AppText style={styles.singleLeaseArrowText}>→</AppText>
+              </View>
             </Pressable>
           </Animated.View>
         </Animated.View>
@@ -755,51 +749,72 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: 'transparent',
   },
-  // Rent Card Hotspot
-  rentCardHotspot: {
+  // Single Lease Card matching the updated Welcome Back popup mockup
+  singleLeaseCardWrap: {
     position: 'absolute',
-    left: '19.5%',
-    top: '62%',
-    width: '30%',
-    height: '26.5%',
+    left: '16%',
+    right: '16%',
+    top: '61.5%',
+    height: '25.5%',
     borderRadius: 20,
-    zIndex: 20,
+    zIndex: 25,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    shadowColor: '#1D4ED8',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 8,
     overflow: 'hidden',
   },
-  fullCardHitArea: {
-    width: '100%',
-    height: '100%',
-    justifyContent: 'flex-end',
-    alignItems: 'flex-end',
-    padding: 8,
+  singleLeaseCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+    backgroundColor: '#F8FBFF',
   },
-  arrowPulseRent: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 90, 31, 0.12)',
-    position: 'absolute',
-    bottom: 6,
-    right: 8,
-  },
-  // Lease Card Hotspot
-  leaseCardHotspot: {
-    position: 'absolute',
-    right: '19.5%',
-    top: '62%',
-    width: '30%',
-    height: '26.5%',
+  singleLeaseIconCircle: {
+    width: 40,
+    height: 40,
     borderRadius: 20,
-    zIndex: 20,
-    overflow: 'hidden',
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  arrowPulseLease: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(2, 132, 199, 0.12)',
-    position: 'absolute',
-    bottom: 6,
-    right: 8,
+  singleLeaseIconEmoji: {
+    fontSize: 18,
+    color: '#FFFFFF',
+  },
+  singleLeaseTextCol: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  singleLeaseTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  singleLeaseSubtitle: {
+    fontSize: 11,
+    color: '#475569',
+    lineHeight: 14,
+  },
+  singleLeaseArrowCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  singleLeaseArrowText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
 });

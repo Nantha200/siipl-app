@@ -63,7 +63,7 @@ type FilterMenu = 'property' | 'date' | null;
 
 const PAGE_SIZE = 20;
 const STATUS_FILTERS = ['ALL', 'REQUESTED', 'CONFIRMED', 'RESCHEDULED', 'COMPLETED', 'CANCELLED'];
-const PROPERTY_TYPE_FILTERS = ['ALL', 'RENT', 'LEASE'] as const;
+const PROPERTY_TYPE_FILTERS = ['ALL', 'LEASE'] as const;
 const VISIT_TIMES = ['09:00-10:00', '10:00-11:00', '11:00-12:00', '14:00-15:00', '15:00-16:00', '16:00-17:00'];
 const visitPalette = {
   navy: pmsAdminColors.primary,
@@ -148,7 +148,7 @@ function statusColor(status: string): string {
   if (status === 'CONFIRMED') return '#1769E0';
   if (status === 'COMPLETED') return '#119652';
   if (status === 'CANCELLED' || status === 'REJECTED') return colors.error;
-  if (status === 'RESCHEDULED') return '#8B45CC';
+  if (status.includes('RESCHED')) return '#8B45CC';
   if (status === 'PENDING' || status === 'REQUESTED') return '#E87500';
   return colors.muted;
 }
@@ -237,7 +237,7 @@ function timeline(record: PropertyVisitRecord): { label: string; date: string; a
   const items = [
     { key: 'createdAt', label: 'Visit requested', active: true },
     { key: 'confirmedAt', label: 'Visit confirmed', active: ['CONFIRMED', 'RESCHEDULED', 'COMPLETED'].includes(status) },
-    { key: 'rescheduledAt', label: 'Visit rescheduled', active: status === 'RESCHEDULED' },
+    { key: 'rescheduledAt', label: 'Visit rescheduled', active: status.includes('RESCHED') },
     { key: 'completedAt', label: 'Visit completed', active: status === 'COMPLETED' },
     { key: 'cancelledAt', label: 'Visit cancelled', active: status === 'CANCELLED' },
   ];
@@ -610,7 +610,7 @@ export function VisitManagementScreen({
   const todayVisits = authorizedRecords.filter(record => scheduledDate(record).slice(0, 10) === todayKey());
   const pendingCount = visitCounts?.requested ?? authorizedRecords.filter(record => ['PENDING', 'REQUESTED'].includes(visitStatus(record))).length;
   const confirmedCount = visitCounts?.confirmed ?? authorizedRecords.filter(record => visitStatus(record) === 'CONFIRMED').length;
-  const rescheduledCount = visitCounts?.rescheduled ?? authorizedRecords.filter(record => visitStatus(record) === 'RESCHEDULED').length;
+  const rescheduledCount = visitCounts?.rescheduled ?? authorizedRecords.filter(record => visitStatus(record).includes('RESCHED')).length;
   const completedCount = visitCounts?.completed ?? authorizedRecords.filter(record => visitStatus(record) === 'COMPLETED').length;
   const cancelledCount = visitCounts?.cancelled ?? authorizedRecords.filter(record => ['CANCELLED', 'REJECTED'].includes(visitStatus(record))).length;
   const pageCount = data?.totalPages ?? null;

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Modal,
   Pressable,
   RefreshControl,
@@ -75,22 +76,49 @@ type StatFilter =
   | 'OCCUPIED';
 
 function approvalOf(record: UnifiedPropertyRecord): string {
-  return String(record.approvalStatus ?? record.status ?? 'PENDING').toUpperCase();
+  return String(
+    record.approvalStatus ?? record.status ?? record.reviewStatus ?? 'PENDING',
+  )
+    .trim()
+    .toUpperCase();
+}
+
+function isTrueFlag(value: unknown): boolean {
+  return value === true || String(value ?? '').trim().toLowerCase() === 'true';
 }
 
 function isVerifiedRecord(record: UnifiedPropertyRecord): boolean {
-  return record.verified === true || approvalOf(record) === 'APPROVED';
+  return (
+    isTrueFlag(record.verified) ||
+    approvalOf(record) === 'APPROVED' ||
+    String(record.verificationStatus ?? '').trim().toUpperCase() === 'VERIFIED'
+  );
 }
 
 function isPublishedRecord(record: UnifiedPropertyRecord): boolean {
-  return record.published === true;
+  return (
+    isTrueFlag(record.published) ||
+    isTrueFlag(record.isPublished) ||
+    String(record.publicationStatus ?? '').trim().toUpperCase() === 'PUBLISHED' ||
+    approvalOf(record) === 'PUBLISHED'
+  );
 }
 
 function isAwaitingRecord(record: UnifiedPropertyRecord): boolean {
+  const approval = approvalOf(record);
+  const verStatus = String(record.verificationStatus ?? '').trim().toUpperCase();
   return (
-    approvalOf(record) === 'SUBMITTED_FOR_VERIFICATION' ||
-    record.submittedForVerification === true
+    approval === 'SUBMITTED_FOR_VERIFICATION' ||
+    approval === 'AWAITING_VERIFICATION' ||
+    approval === 'PENDING_VERIFICATION' ||
+    isTrueFlag(record.submittedForVerification) ||
+    verStatus.includes('AWAITING') ||
+    verStatus === 'SUBMITTED_FOR_VERIFICATION'
   );
+}
+
+function isOccupiedRecord(record: UnifiedPropertyRecord): boolean {
+  return String(record.occupancyStatus ?? '').trim().toUpperCase() === 'OCCUPIED';
 }
 
 function formatDateShort(value: unknown): string {
@@ -242,16 +270,13 @@ export function UnifiedPropertiesScreen({
   }, [loadProperties]);
 
   const stats = useMemo(() => {
+    const awaitingCount = records.filter(isAwaitingRecord).length;
     const awaiting =
-      awaitingCountFromApi ?? records.filter(isAwaitingRecord).length;
-    const approved = records.filter(
-      r => approvalOf(r) === 'APPROVED' || r.verified === true,
-    ).length;
+      awaitingCount > 0 ? awaitingCount : (awaitingCountFromApi ?? 0);
+    const approved = records.filter(isVerifiedRecord).length;
     const published = records.filter(isPublishedRecord).length;
     const rejected = records.filter(r => approvalOf(r) === 'REJECTED').length;
-    const occupied = records.filter(
-      r => String(r.occupancyStatus ?? '').toUpperCase() === 'OCCUPIED',
-    ).length;
+    const occupied = records.filter(isOccupiedRecord).length;
     return { awaiting, approved, published, rejected, occupied };
   }, [records, awaitingCountFromApi]);
 
@@ -279,21 +304,10 @@ export function UnifiedPropertiesScreen({
     const q = search.trim().toLowerCase();
     return records.filter(r => {
       if (statFilter === 'AWAITING' && !isAwaitingRecord(r)) return false;
-      if (
-        statFilter === 'APPROVED' &&
-        approvalOf(r) !== 'APPROVED' &&
-        r.verified !== true
-      ) {
-        return false;
-      }
+      if (statFilter === 'APPROVED' && !isVerifiedRecord(r)) return false;
       if (statFilter === 'PUBLISHED' && !isPublishedRecord(r)) return false;
       if (statFilter === 'REJECTED' && approvalOf(r) !== 'REJECTED') return false;
-      if (
-        statFilter === 'OCCUPIED' &&
-        String(r.occupancyStatus ?? '').toUpperCase() !== 'OCCUPIED'
-      ) {
-        return false;
-      }
+      if (statFilter === 'OCCUPIED' && !isOccupiedRecord(r)) return false;
 
       if (
         propertyTypeFilter !== 'ALL' &&
@@ -498,11 +512,25 @@ export function UnifiedPropertiesScreen({
       {/* Sleek Horizontal Status Tabs */}
       <ScrollView
         horizontal
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
         showsHorizontalScrollIndicator={false}
+        style={styles.nbScrollRow}
         contentContainerStyle={styles.nbChipsScroll}>
         <Pressable
-          onPress={() => setStatFilter('ALL')}
-          style={[styles.nbStatChip, statFilter === 'ALL' && styles.nbStatChipActive]}>
+          accessibilityRole="button"
+          accessibilityState={{ selected: statFilter === 'ALL' }}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          onPress={() => {
+            Keyboard.dismiss();
+            setStatFilter('ALL');
+            setVerificationFilter('ALL');
+          }}
+          style={({ pressed }) => [
+            styles.nbStatChip,
+            statFilter === 'ALL' && styles.nbStatChipActive,
+            pressed && styles.nbChipPressed,
+          ]}>
           <AppText
             variant="caption"
             color={statFilter === 'ALL' ? '#FFFFFF' : colors.ink}
@@ -513,8 +541,19 @@ export function UnifiedPropertiesScreen({
 
         {(isFo || isAgent || isAdmin) ? (
           <Pressable
-            onPress={() => setStatFilter(prev => (prev === 'AWAITING' ? 'ALL' : 'AWAITING'))}
-            style={[styles.nbStatChip, statFilter === 'AWAITING' && styles.nbStatChipActive]}>
+            accessibilityRole="button"
+            accessibilityState={{ selected: statFilter === 'AWAITING' }}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            onPress={() => {
+              Keyboard.dismiss();
+              setVerificationFilter('ALL');
+              setStatFilter(prev => (prev === 'AWAITING' ? 'ALL' : 'AWAITING'));
+            }}
+            style={({ pressed }) => [
+              styles.nbStatChip,
+              statFilter === 'AWAITING' && styles.nbStatChipActive,
+              pressed && styles.nbChipPressed,
+            ]}>
             <AppText
               variant="caption"
               color={statFilter === 'AWAITING' ? '#FFFFFF' : '#B45309'}
@@ -525,8 +564,19 @@ export function UnifiedPropertiesScreen({
         ) : null}
 
         <Pressable
-          onPress={() => setStatFilter(prev => (prev === 'APPROVED' ? 'ALL' : 'APPROVED'))}
-          style={[styles.nbStatChip, statFilter === 'APPROVED' && styles.nbStatChipActive]}>
+          accessibilityRole="button"
+          accessibilityState={{ selected: statFilter === 'APPROVED' }}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          onPress={() => {
+            Keyboard.dismiss();
+            setVerificationFilter('ALL');
+            setStatFilter(prev => (prev === 'APPROVED' ? 'ALL' : 'APPROVED'));
+          }}
+          style={({ pressed }) => [
+            styles.nbStatChip,
+            statFilter === 'APPROVED' && styles.nbStatChipActive,
+            pressed && styles.nbChipPressed,
+          ]}>
           <AppText
             variant="caption"
             color={statFilter === 'APPROVED' ? '#FFFFFF' : '#1D4ED8'}
@@ -536,8 +586,19 @@ export function UnifiedPropertiesScreen({
         </Pressable>
 
         <Pressable
-          onPress={() => setStatFilter(prev => (prev === 'PUBLISHED' ? 'ALL' : 'PUBLISHED'))}
-          style={[styles.nbStatChip, statFilter === 'PUBLISHED' && styles.nbStatChipActive]}>
+          accessibilityRole="button"
+          accessibilityState={{ selected: statFilter === 'PUBLISHED' }}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          onPress={() => {
+            Keyboard.dismiss();
+            setVerificationFilter('ALL');
+            setStatFilter(prev => (prev === 'PUBLISHED' ? 'ALL' : 'PUBLISHED'));
+          }}
+          style={({ pressed }) => [
+            styles.nbStatChip,
+            statFilter === 'PUBLISHED' && styles.nbStatChipActive,
+            pressed && styles.nbChipPressed,
+          ]}>
           <AppText
             variant="caption"
             color={statFilter === 'PUBLISHED' ? '#FFFFFF' : '#6D28D9'}
@@ -548,8 +609,19 @@ export function UnifiedPropertiesScreen({
 
         {(isAgent || isAdmin) ? (
           <Pressable
-            onPress={() => setStatFilter(prev => (prev === 'REJECTED' ? 'ALL' : 'REJECTED'))}
-            style={[styles.nbStatChip, statFilter === 'REJECTED' && styles.nbStatChipActive]}>
+            accessibilityRole="button"
+            accessibilityState={{ selected: statFilter === 'REJECTED' }}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            onPress={() => {
+              Keyboard.dismiss();
+              setVerificationFilter('ALL');
+              setStatFilter(prev => (prev === 'REJECTED' ? 'ALL' : 'REJECTED'));
+            }}
+            style={({ pressed }) => [
+              styles.nbStatChip,
+              statFilter === 'REJECTED' && styles.nbStatChipActive,
+              pressed && styles.nbChipPressed,
+            ]}>
             <AppText
               variant="caption"
               color={statFilter === 'REJECTED' ? '#FFFFFF' : '#DC2626'}
@@ -561,8 +633,19 @@ export function UnifiedPropertiesScreen({
 
         {(isCompliance || isAdmin) ? (
           <Pressable
-            onPress={() => setStatFilter(prev => (prev === 'OCCUPIED' ? 'ALL' : 'OCCUPIED'))}
-            style={[styles.nbStatChip, statFilter === 'OCCUPIED' && styles.nbStatChipActive]}>
+            accessibilityRole="button"
+            accessibilityState={{ selected: statFilter === 'OCCUPIED' }}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            onPress={() => {
+              Keyboard.dismiss();
+              setVerificationFilter('ALL');
+              setStatFilter(prev => (prev === 'OCCUPIED' ? 'ALL' : 'OCCUPIED'));
+            }}
+            style={({ pressed }) => [
+              styles.nbStatChip,
+              statFilter === 'OCCUPIED' && styles.nbStatChipActive,
+              pressed && styles.nbChipPressed,
+            ]}>
             <AppText
               variant="caption"
               color={statFilter === 'OCCUPIED' ? '#FFFFFF' : '#940106'}
@@ -576,7 +659,10 @@ export function UnifiedPropertiesScreen({
       {/* Compact 1-Row Filter Pills */}
       <ScrollView
         horizontal
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
         showsHorizontalScrollIndicator={false}
+        style={styles.nbScrollRow}
         contentContainerStyle={styles.nbFilterRow}>
         <Pressable
           onPress={() => {
@@ -921,29 +1007,50 @@ export function UnifiedPropertiesScreen({
                   <View style={styles.cardActions}>
                     {canVerifyOrReject ? (
                       <>
-                        <Pressable
-                          style={[styles.cardBtn, styles.cardBtnGreen]}
-                          onPress={() => setReviewTarget({ record: item, mode: 'VERIFY' })}>
-                          <AppText variant="caption" color="#940106" style={{ fontWeight: '700' }}>
-                            Verify
-                          </AppText>
-                        </Pressable>
-                        <Pressable
-                          style={[styles.cardBtn, styles.cardBtnAmber]}
-                          onPress={() =>
-                            setReviewTarget({ record: item, mode: 'REQUEST_CHANGES' })
-                          }>
-                          <AppText variant="caption" color="#B45309" style={{ fontWeight: '700' }}>
-                            Changes
-                          </AppText>
-                        </Pressable>
-                        <Pressable
-                          style={[styles.cardBtn, styles.cardBtnRed]}
-                          onPress={() => setReviewTarget({ record: item, mode: 'REJECT' })}>
-                          <AppText variant="caption" color="#DC2626" style={{ fontWeight: '700' }}>
-                            Reject
-                          </AppText>
-                        </Pressable>
+                        {!verified && status !== 'REJECTED' ? (
+                          <>
+                            <Pressable
+                              style={[styles.cardBtn, styles.cardBtnGreen]}
+                              onPress={() => setReviewTarget({ record: item, mode: 'VERIFY' })}>
+                              <AppText variant="caption" color="#940106" style={{ fontWeight: '700' }}>
+                                Verify
+                              </AppText>
+                            </Pressable>
+                            <Pressable
+                              style={[styles.cardBtn, styles.cardBtnAmber]}
+                              onPress={() =>
+                                setReviewTarget({ record: item, mode: 'REQUEST_CHANGES' })
+                              }>
+                              <AppText variant="caption" color="#B45309" style={{ fontWeight: '700' }}>
+                                Changes
+                              </AppText>
+                            </Pressable>
+                            <Pressable
+                              style={[styles.cardBtn, styles.cardBtnRed]}
+                              onPress={() => setReviewTarget({ record: item, mode: 'REJECT' })}>
+                              <AppText variant="caption" color="#DC2626" style={{ fontWeight: '700' }}>
+                                Reject
+                              </AppText>
+                            </Pressable>
+                          </>
+                        ) : verified ? (
+                          <View
+                            style={[
+                              styles.cardBtn,
+                              {
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 4,
+                                backgroundColor: '#F0FDF4',
+                                borderColor: '#BBF7D0',
+                              },
+                            ]}>
+                            <Icon name="checkCircle" size={13} color="#15803D" />
+                            <AppText variant="caption" color="#15803D" style={{ fontWeight: '700' }}>
+                              Verified
+                            </AppText>
+                          </View>
+                        ) : null}
                         {verified && status !== 'REJECTED' ? (
                           <Pressable
                             style={styles.cardBtn}
@@ -1022,6 +1129,7 @@ export function UnifiedPropertiesScreen({
                                         id,
                                         { ...fresh, occupancyStatus: next },
                                         role,
+                                        listingType,
                                       ),
                                     )
                                     .then(() => loadProperties())
@@ -1090,7 +1198,7 @@ export function UnifiedPropertiesScreen({
                       </Pressable>
                     ) : null}
 
-                    {canDeleteCard ? (
+                    {canDeleteCard && !verified ? (
                       <Pressable
                         style={[styles.cardBtn, styles.cardBtnRed]}
                         onPress={() => {
@@ -1336,7 +1444,10 @@ export function UnifiedPropertiesScreen({
                       onPress={() => {
                         if (activeFilterPicker === 'type') setPropertyTypeFilter(opt);
                         else if (activeFilterPicker === 'city') setCityFilter(opt);
-                        else setVerificationFilter(opt as VerificationFilter);
+                        else {
+                          setVerificationFilter(opt as VerificationFilter);
+                          if (opt !== 'ALL') setStatFilter('ALL');
+                        }
                         setActiveFilterPicker(null);
                       }}
                       style={[
@@ -1692,6 +1803,9 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     paddingVertical: 0,
   },
+  nbScrollRow: {
+    flexGrow: 0,
+  },
   nbChipsScroll: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1700,11 +1814,14 @@ const styles = StyleSheet.create({
   },
   nbStatChip: {
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  nbChipPressed: {
+    opacity: 0.75,
   },
   nbStatChipActive: {
     backgroundColor: pmsAdminColors.primary,

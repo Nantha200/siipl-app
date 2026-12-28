@@ -163,6 +163,40 @@ export function NotificationScreen() {
   const [activeTab, setActiveTab] = useState<NotificationFilterTab>('ALL');
   const markingReadIdsRef = useRef(new Set<string>());
 
+  React.useLayoutEffect(() => {
+    nav.setOptions({
+      headerStyle: { backgroundColor: BRAND_NAVY },
+      headerTintColor: '#FFFFFF',
+      headerShadowVisible: false,
+      headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' },
+      statusBarBackgroundColor: BRAND_NAVY,
+      statusBarStyle: 'light',
+      headerRight: () => (
+        <Pressable
+          onPress={handleMarkAllRead}
+          disabled={markingAllRead || unreadCount === 0}
+          hitSlop={8}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: '#FFFFFF',
+            paddingHorizontal: 11,
+            paddingVertical: 6,
+            borderRadius: 999,
+            opacity: unreadCount === 0 || markingAllRead ? 0.55 : 1,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Mark all notifications as read">
+          <Icon name="check" size={13} color={BRAND_NAVY} />
+          <AppText variant="caption" color={BRAND_NAVY} style={{ fontWeight: '700', fontSize: 12 }}>
+            Mark all read
+          </AppText>
+        </Pressable>
+      ),
+    });
+  }, [nav, unreadCount, markingAllRead]);
+
   const loadFirstPage = useCallback(async (isRefresh = false) => {
     if (!sessionStore.isAuthenticated()) {
       setError('Please sign in to view your notifications.');
@@ -497,35 +531,22 @@ export function NotificationScreen() {
   return (
     <View style={styles.screenRoot}>
       <Screen scroll={false} padded={false}>
-        {/* InfoNest Navy Activity Bar & Filters */}
-        <View style={styles.topHeader}>
-          <View style={styles.topHeaderRow}>
+        {/* InfoNest Navy Activity Bar & Filters (Explore Homes Style) */}
+        <View style={[styles.topHeader, { borderBottomLeftRadius: 22, borderBottomRightRadius: 22, paddingTop: 6, paddingBottom: 14 }]}>
+          <View style={{ display: 'none' }}>
             <View style={styles.topTitleGroup}>
-              <View style={styles.headerIconCircle}>
-                <Icon name="bell" size={18} color="#940106" />
-              </View>
-              <View style={styles.titleTextWrap}>
-                <View style={styles.titleWithBadge}>
-                  <AppText variant="label" color="#FFFFFF" style={styles.headerTitle}>
-                    Activity Center
+              {unreadCount > 0 ? (
+                <View style={styles.unreadChip}>
+                  <View style={styles.unreadChipDot} />
+                  <AppText style={styles.unreadChipText}>
+                    {unreadCount} unread
                   </AppText>
-                  {unreadCount > 0 ? (
-                    <View style={styles.unreadChip}>
-                      <View style={styles.unreadChipDot} />
-                      <AppText style={styles.unreadChipText}>
-                        {unreadCount} unread
-                      </AppText>
-                    </View>
-                  ) : (
-                    <View style={styles.caughtUpChip}>
-                      <AppText style={styles.caughtUpText}>Caught up</AppText>
-                    </View>
-                  )}
                 </View>
-                <AppText variant="caption" color="#CBD5E1" numberOfLines={1} style={styles.headerSubtitle}>
-                  Visits, invitations, KYC & payment updates
-                </AppText>
-              </View>
+              ) : (
+                <View style={styles.caughtUpChip}>
+                  <AppText style={styles.caughtUpText}>All caught up</AppText>
+                </View>
+              )}
             </View>
 
             {/* Mark All Read Button */}
@@ -894,10 +915,14 @@ const styles = StyleSheet.create({
   },
   filterScrollView: {
     marginTop: 4,
+    flexGrow: 0,
+    overflow: 'hidden',
   },
   filterBar: {
     flexDirection: 'row',
-    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    paddingLeft: spacing.md,
+    paddingRight: spacing.lg,
     gap: 8,
   },
   filterChip: {

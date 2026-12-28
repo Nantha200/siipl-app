@@ -167,6 +167,7 @@ export function AuthPortalScreen() {
   const [rememberMe, setRememberMe] = useState(true);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [verificationMethod, setVerificationMethod] = useState<'EMAIL' | 'MOBILE'>('EMAIL');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -289,9 +290,9 @@ export function AuthPortalScreen() {
   };
 
   const handleResetForgotPassword = async () => {
-    if (forgotNewPassword.length < 6) {
+    if (forgotNewPassword.length < 8 || forgotNewPassword.length > 72) {
       setForgotStatus('ERROR');
-      setForgotMessage('Password must be at least 6 characters.');
+      setForgotMessage('Password must be between 8 and 72 characters.');
       return;
     }
     if (forgotNewPassword !== forgotConfirmPassword) {
@@ -365,29 +366,32 @@ export function AuthPortalScreen() {
     }
 
     if (activeTab === 'register') {
-      if (!fullName.trim()) {
-        setErrorMessage('Please enter your name / organization');
+      const cleanName = fullName.trim();
+      if (cleanName.length < 2 || cleanName.length > 100) {
+        setErrorMessage('Full name must be between 2 and 100 characters');
         scrollRef.current?.scrollTo({ y: 0, animated: true });
         return;
       }
-      if (!email.trim()) {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail) {
         setErrorMessage('Please enter your email address');
         scrollRef.current?.scrollTo({ y: 0, animated: true });
         return;
       }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         setErrorMessage('Please enter a valid email address');
         scrollRef.current?.scrollTo({ y: 0, animated: true });
         return;
       }
       const cleanPhone = phone.trim().replace(/\D/g, '');
-      if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      const normalizedMobile = cleanPhone.startsWith('91') && cleanPhone.length === 12 ? `+${cleanPhone}` : `+91${cleanPhone}`;
+      if (!/^\+[1-9]\d{7,14}$/.test(normalizedMobile) || cleanPhone.length < 10) {
         setErrorMessage('Please enter a valid 10-digit mobile number');
         scrollRef.current?.scrollTo({ y: 0, animated: true });
         return;
       }
-      if (password.length < 6) {
-        setErrorMessage('Password must be at least 6 characters');
+      if (password.length < 12 || password.length > 128) {
+        setErrorMessage('Password must be between 12 and 128 characters');
         scrollRef.current?.scrollTo({ y: 0, animated: true });
         return;
       }
@@ -426,51 +430,52 @@ export function AuthPortalScreen() {
         const cleanPhone = phone.trim().replace(/\s+/g, '');
         const targetMobile = cleanPhone.startsWith('+') ? cleanPhone : `+91${cleanPhone}`;
 
+        const cleanEmail = email.trim().toLowerCase();
         const res = await registerUser({
           fullName: fullName.trim(),
-          email: email.trim(),
+          email: cleanEmail,
           mobileNumber: targetMobile,
           password,
           confirmPassword: password,
           role: role === 'OWNER' ? 'OWNER' : 'CUSTOMER',
           termsAccepted,
           privacyAccepted,
+          verificationMethod,
         });
 
-        const resMessage = String(res?.message || (res?.errors ? Object.values(res.errors)[0] : '') || '');
-        const isAccountExistingOrUnverified =
-          resMessage.toLowerCase().includes('already exist') ||
-          resMessage.toLowerCase().includes('already registered') ||
-          resMessage.toLowerCase().includes('not verified') ||
-          resMessage.toLowerCase().includes('unverified') ||
-          resMessage.toLowerCase().includes('invalid otp') ||
-          resMessage.toLowerCase().includes('please verify');
-
         if (res && (res.success === false || res.status === 400 || res.status === 409 || (res as any).error)) {
-          if (!isAccountExistingOrUnverified) {
-            const firstErr = res.errors ? Object.values(res.errors)[0] : res.message;
-            setErrorMessage(firstErr || res.message || 'Registration failed');
-            scrollRef.current?.scrollTo({ y: 0, animated: true });
-            setLoading(false);
-            return;
-          }
+          const firstErr = res.errors ? Object.values(res.errors)[0] : res.message;
+          const rawMsg = String(firstErr || res.message || 'Registration failed');
+          const displayMsg =
+            res.status === 409 || rawMsg.toLowerCase().includes('conflicts with existing data')
+              ? 'An account with this email already exists'
+              : rawMsg;
+          setErrorMessage(displayMsg);
+          scrollRef.current?.scrollTo({ y: 0, animated: true });
+          setLoading(false);
+          return;
         }
 
         const registeredUserId = res?.userId ?? res?.user?.id ?? (res as any)?.data?.userId;
         const registeredVerificationId = res?.verificationId ?? (res as any)?.data?.verificationId;
 
         nav.navigate('OwnerVerification', {
-          email: email.trim(),
+          email: cleanEmail,
           phone: targetMobile,
           role: role === 'OWNER' ? 'OWNER' : 'CUSTOMER',
           name: fullName.trim(),
           password,
           userId: registeredUserId,
           verificationId: registeredVerificationId,
+          verificationMethod,
           isNewlyRegistered: true,
-          registrationSuccessMessage: 'A 6-digit verification code has been dispatched. Please enter it below to complete registration.',
+          registrationSuccessMessage:
+            res?.message ||
+            (verificationMethod === 'MOBILE'
+              ? 'A 6-digit verification code has been sent to your mobile number.'
+              : 'A 6-digit verification code has been sent to your email address.'),
           returnScreen,
-        });
+        } as any);
         setLoading(false);
         return;
       }
@@ -634,44 +639,23 @@ export function AuthPortalScreen() {
               </AppText>
               <View style={styles.rolePillContainer}>
                 <Pressable
-                  style={[styles.rolePillBtn, role === 'USER' && styles.rolePillBtnActive]}
+                  style={[styles.rolePillBtn, styles.rolePillBtnActive]}
                   onPress={() => {
                     setRole('USER');
                     setErrorMessage(null);
                   }}
                   accessibilityRole="radio"
-                  accessibilityState={{ checked: role === 'USER' }}>
+                  accessibilityState={{ checked: true }}>
                   <Icon
                     name="user"
                     size={14}
-                    color={role === 'USER' ? colors.white : '#64748B'}
+                    color={colors.white}
                   />
                   <AppText
                     variant="label"
-                    color={role === 'USER' ? colors.white : '#64748B'}
+                    color={colors.white}
                     style={styles.rolePillText}>
                     User / Seeker
-                  </AppText>
-                </Pressable>
-
-                <Pressable
-                  style={[styles.rolePillBtn, role === 'OWNER' && styles.rolePillBtnActive]}
-                  onPress={() => {
-                    setRole('OWNER');
-                    setErrorMessage(null);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: role === 'OWNER' }}>
-                  <Icon
-                    name="key"
-                    size={14}
-                    color={role === 'OWNER' ? colors.white : '#64748B'}
-                  />
-                  <AppText
-                    variant="label"
-                    color={role === 'OWNER' ? colors.white : '#64748B'}
-                    style={styles.rolePillText}>
-                    Property Owner
                   </AppText>
                 </Pressable>
               </View>
@@ -1128,7 +1112,7 @@ export function AuthPortalScreen() {
                     </View>
                     <TextInput
                       value={forgotOtp}
-                      onChangeText={setForgotOtp}
+                      onChangeText={t => setForgotOtp(t.replace(/[^0-9]/g, ''))}
                       placeholder="Verification code"
                       placeholderTextColor={colors.muted}
                       keyboardType="number-pad"
@@ -1143,6 +1127,19 @@ export function AuthPortalScreen() {
                     disabled={forgotLoading}
                     style={styles.modalSubmitBtn}
                   />
+                  <Pressable
+                    onPress={handleForgotPassword}
+                    disabled={forgotLoading}
+                    style={{ alignSelf: 'center', marginTop: spacing.sm, paddingVertical: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Resend OTP">
+                    <AppText
+                      variant="label"
+                      color={forgotLoading ? colors.muted : colors.primary}
+                      style={{ fontWeight: '700', fontSize: 13 }}>
+                      {forgotLoading ? 'Sending OTP...' : 'Resend OTP'}
+                    </AppText>
+                  </Pressable>
                 </>
               ) : null}
 

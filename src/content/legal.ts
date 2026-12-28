@@ -129,7 +129,7 @@ export const LEGAL: Record<'privacy-policy' | 'terms-and-conditions' | 'refund',
       },
       {
         t: 'li',
-        text: 'Support & deletion requests — you may request correction or deletion of personal data (subject to active tenancy or statutory retention obligations) by contacting support@santhoshinfinityinfra.com.',
+        text: 'Support & deletion requests — you may request correction or deletion of personal data (subject to active tenancy or statutory retention obligations) by contacting support@infonest.co.in.',
       },
       {
         t: 'h2',
@@ -137,7 +137,7 @@ export const LEGAL: Record<'privacy-policy' | 'terms-and-conditions' | 'refund',
       },
       {
         t: 'p',
-        text: 'For privacy questions or data requests, contact InfoNest Support Desk at support@santhoshinfinityinfra.com or +91 8660743112 (Monday to Saturday, 9 AM to 7 PM). Head Office: HRBR Layout, Bengaluru, Karnataka 560043; Regional Branch: Mettupalayam Road, Coimbatore, Tamil Nadu 641019.',
+        text: 'For privacy questions or data requests, contact InfoNest Support Desk at support@infonest.co.in or +91 8660743112 (Monday to Saturday, 9 AM to 7 PM). Head Office: HRBR Layout, Bengaluru, Karnataka 560043; Regional Branch: Mettupalayam Road, Coimbatore, Tamil Nadu 641019.',
       },
     ],
     data: {},
@@ -151,91 +151,135 @@ export const LEGAL: Record<'privacy-policy' | 'terms-and-conditions' | 'refund',
       },
       {
         t: 'p',
-        text: 'These Terms & Conditions ("Terms") govern your use of the InfoNest mobile application and related web services ("InfoNest", "we", "us"). By registering, browsing listings, booking site visits, submitting applications, or making payments through InfoNest, you agree to be bound by these Terms.',
+        text: 'Last updated: 26 October 2026',
       },
       {
         t: 'h2',
-        text: '1. Acceptance & Eligibility',
+        text: '1. Acceptance of terms',
       },
       {
         t: 'p',
-        text: 'You must be at least 18 years of age and legally capable of entering into binding contracts under Indian law to use InfoNest for property enquiries, owner listings, tenancy applications, or payments. You agree to provide accurate, current, and complete information during registration, KYC, and onboarding.',
+        text: 'These Terms & Conditions ("Terms") govern your access to and use of the Infonest website and services ("Platform"). By creating an account or using the Platform, you agree to be bound by these Terms and our Privacy Policy. If you do not agree, please do not use the Platform.',
       },
       {
         t: 'h2',
-        text: '2. Scope of InfoNest Services',
-      },
-      {
-        t: 'li',
-        text: 'Property Discovery — browsing verified Buy, Rent, and Lease properties, saving favourites to your Watchlist, and submitting enquiries.',
-      },
-      {
-        t: 'li',
-        text: 'Site Visits — scheduling property walkthroughs, tracking visit approvals, and submitting post-visit feedback.',
-      },
-      {
-        t: 'li',
-        text: 'Owner Listings — submitting residential or commercial properties for admin/compliance review and publication.',
-      },
-      {
-        t: 'li',
-        text: 'Tenant Onboarding — invitation acceptance, tenant application review, KYC document verification, rental/lease agreement execution, deposit/lease/rent payments, and move-in key handover.',
-      },
-      {
-        t: 'h2',
-        text: '3. Listings, Pricing & Availability',
+        text: '2. Eligibility',
       },
       {
         t: 'p',
-        text: 'Property photos, area measurements, monthly rent, lease amounts, and security deposit figures displayed on InfoNest are provided for informational purposes and are subject to final verification in the executed Rental or Lease Agreement. Availability may change without prior notice until an application is approved and payment terms are confirmed.',
+        text: 'You must be at least 18 years old and capable of entering into a legally binding contract under the Indian Contract Act, 1872 to use the Platform. By registering, you confirm that the information you provide is accurate and complete.',
       },
       {
         t: 'h2',
-        text: '4. Tenant Onboarding, KYC & Agreements',
+        text: '3. Your account',
       },
       {
         t: 'li',
-        text: 'All KYC documents uploaded to InfoNest must be genuine and belong to the applicant. InfoNest reserves the right to request resubmission or reject applications with incomplete or unverifiable documents.',
+        text: 'You must provide a valid email address and a mobile number that you own. We verify your mobile number with a one-time code (OTP).',
       },
       {
         t: 'li',
-        text: 'Uploaded or acknowledged agreements in InfoNest represent your consent to the tenancy terms configured for your case. Move-in and key handover are enabled only after agreement verification and required deposit/initial rent or lease payments are completed.',
+        text: 'You are responsible for keeping your password confidential and for all activity under your account.',
+      },
+      {
+        t: 'li',
+        text: 'Choose a strong password of at least 12 characters and do not share it with anyone.',
+      },
+      {
+        t: 'li',
+        text: 'Notify us immediately at the email below if you suspect unauthorised access.',
       },
       {
         t: 'h2',
-        text: '5. Payments & Due Dates',
-      },
-      {
-        t: 'li',
-        text: 'Online payments for security deposits, lease amounts, and monthly rent invoices are processed securely via Razorpay. Offline cash payments are valid only when confirmed by an authorized InfoNest administrator with a receipt reference.',
-      },
-      {
-        t: 'li',
-        text: 'Monthly rent invoices must be paid on or before the configured due date and grace period. Overdue invoices may attract late fees or follow-up action as specified in your agreement.',
-      },
-      {
-        t: 'h2',
-        text: '6. Acceptable Use',
+        text: '4. Acceptable use',
       },
       {
         t: 'p',
-        text: 'You agree not to submit false property listings, impersonate another person, attempt unauthorized access to admin/staff endpoints, scrape listing data, or interfere with the security and availability of InfoNest.',
+        text: 'You agree not to:',
+      },
+      {
+        t: 'li',
+        text: 'Provide false, misleading or impersonating information.',
+      },
+      {
+        t: 'li',
+        text: 'Use the Platform for any unlawful, fraudulent or harmful purpose.',
+      },
+      {
+        t: 'li',
+        text: 'Attempt to gain unauthorised access to the Platform, other accounts or our systems.',
+      },
+      {
+        t: 'li',
+        text: 'Introduce malware, scrape data in bulk, or interfere with the normal operation of the Platform.',
+      },
+      {
+        t: 'li',
+        text: 'Post or transmit content that is defamatory, obscene, infringing or otherwise objectionable.',
       },
       {
         t: 'h2',
-        text: '7. Intellectual Property & Liability',
+        text: '5. Listings and third-party content',
       },
       {
         t: 'p',
-        text: 'All InfoNest branding, logos, app interfaces, and curated content belong to InfoNest. To the maximum extent permitted by law, InfoNest is not liable for indirect or consequential damages arising from third-party network outages, payment gateway downtime, or force majeure events.',
+        text: 'The Platform may display information supplied by users, partners or third parties. We do not guarantee the accuracy, completeness or availability of such information and are not a party to any transaction or agreement between users. You should independently verify details before relying on them.',
       },
       {
         t: 'h2',
-        text: '8. Governing Law & Contact',
+        text: '6. Intellectual property',
       },
       {
         t: 'p',
-        text: 'These Terms are governed by the laws of India, with exclusive jurisdiction in the courts of Bengaluru, Karnataka. For questions regarding these Terms, contact support@santhoshinfinityinfra.com or +91 8660743112.',
+        text: 'All content, trademarks, logos, software and designs on the Platform are owned by or licensed to Infonest. You receive a limited, non-exclusive, non-transferable licence to use the Platform for personal use. You may not copy, modify, distribute or create derivative works without our written permission.',
+      },
+      {
+        t: 'h2',
+        text: '7. Suspension and termination',
+      },
+      {
+        t: 'p',
+        text: 'We may suspend or terminate your account, with or without notice, if you breach these Terms or if required by law. You may stop using the Platform and request deletion of your account at any time by contacting us.',
+      },
+      {
+        t: 'h2',
+        text: '8. Disclaimer of warranties',
+      },
+      {
+        t: 'p',
+        text: 'The Platform is provided "as is" and "as available". To the fullest extent permitted by law, we disclaim all warranties, express or implied, including fitness for a particular purpose and uninterrupted or error-free operation.',
+      },
+      {
+        t: 'h2',
+        text: '9. Limitation of liability',
+      },
+      {
+        t: 'p',
+        text: 'To the extent permitted by law, Infonest and its directors, employees and partners are not liable for any indirect, incidental or consequential damages arising from your use of the Platform. Our total liability for any claim shall not exceed the amount you paid us, if any, in the 12 months preceding the claim.',
+      },
+      {
+        t: 'h2',
+        text: '10. Changes to these Terms',
+      },
+      {
+        t: 'p',
+        text: 'We may update these Terms from time to time. Material changes will be notified on the Platform or by email. Continued use after the changes take effect means you accept the revised Terms.',
+      },
+      {
+        t: 'h2',
+        text: '11. Governing law and jurisdiction',
+      },
+      {
+        t: 'p',
+        text: 'These Terms are governed by the laws of India. Subject to applicable law, the courts at Bengaluru, Karnataka shall have exclusive jurisdiction over any dispute arising from these Terms.',
+      },
+      {
+        t: 'h2',
+        text: '12. Contact us',
+      },
+      {
+        t: 'p',
+        text: 'For questions about these Terms, write to us at support@infonest.co.in.',
       },
     ],
     data: {},
@@ -309,7 +353,7 @@ export const LEGAL: Record<'privacy-policy' | 'terms-and-conditions' | 'refund',
       },
       {
         t: 'p',
-        text: 'Approved online refunds are processed back to the original payment method within 5 to 7 business days (subject to bank/Razorpay settlement cycles). For payment disputes or refund requests, contact our Support Desk at support@santhoshinfinityinfra.com or +91 8660743112 (Monday to Saturday, 9 AM to 7 PM) with your Case ID and receipt reference.',
+        text: 'Approved online refunds are processed back to the original payment method within 5 to 7 business days (subject to bank/Razorpay settlement cycles). For payment disputes or refund requests, contact our Support Desk at support@infonest.co.in or +91 8660743112 (Monday to Saturday, 9 AM to 7 PM) with your Case ID and receipt reference.',
       },
     ],
     data: {},

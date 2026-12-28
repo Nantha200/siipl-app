@@ -198,15 +198,32 @@ export async function getStaffDashboardData(
         data,
         onProgress,
       ),
-      capture(
-        'Enquiries',
-        () => getPmsAdminRecords('enquiries', { role }),
-        value => { data.enquiries = value; },
-        data,
-        onProgress,
-      ),
     );
   }
+
+  tasks.push(
+    capture(
+      'Enquiries',
+      () => getPmsAdminRecords('enquiries', { role }),
+      value => { data.enquiries = value; },
+      data,
+      onProgress,
+    ),
+    capture(
+      'Onboarding records',
+      () => getPmsAdminRecords('onboarding', { role }),
+      value => { data.onboardingRecords = value; },
+      data,
+      onProgress,
+    ),
+    capture(
+      'Tenant onboarding',
+      () => getTenantOnboardingSummary(),
+      value => { data.tenants = value; },
+      data,
+      onProgress,
+    ),
+  );
 
   await Promise.all(tasks);
   publicCache.set(cacheKey, data, 60 * 1000);

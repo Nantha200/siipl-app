@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.santhoshinfinityinfra.app",
+      "sha256_cert_fingerprints": [
+        "1A:8D:E6:39:62:8F:25:35:A7:E0:20:E7:81:2E:19:B0:2D:99:91:54:0A:F3:0C:54:63:48:3C:D8:63:17:25:99"
+      ]
+    }
+  }
+]

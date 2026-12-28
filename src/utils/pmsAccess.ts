@@ -273,62 +273,6 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
     ],
   },
   {
-    id: 'tenant-onboarding',
-    title: 'TENANT ONBOARDING',
-    roles: ['ADMIN', 'PMS_ADMIN', 'STAFF'],
-    items: [
-      {
-        id: 'invitations',
-        title: 'Invitations',
-        subtitle: 'Send & track tenant invitations',
-        screen: 'AdminInvitations',
-        icon: 'handshake',
-      },
-      {
-        id: 'applications',
-        title: 'Applications',
-        subtitle: 'Review, approve, or reject applications',
-        screen: 'AdminApplications',
-        icon: 'fileText',
-      },
-      {
-        id: 'kyc-documents',
-        title: 'KYC Documents',
-        subtitle: 'Document & identity checks',
-        screen: 'AdminKyc',
-        icon: 'shield',
-      },
-      {
-        id: 'agreements',
-        title: 'Agreements',
-        subtitle: 'Digital rental & lease contracts',
-        screen: 'AdminAgreements',
-        icon: 'fileText',
-      },
-      {
-        id: 'payments',
-        title: 'Payments',
-        subtitle: 'Invoices, dues & collections',
-        screen: 'AdminPayments',
-        icon: 'creditCard',
-      },
-      {
-        id: 'move-in',
-        title: 'Move In',
-        subtitle: 'Handover & move-in checklists',
-        screen: 'AdminMoveIn',
-        icon: 'key',
-      },
-      {
-        id: 'lifecycle-tracker',
-        title: 'Lifecycle Tracker',
-        subtitle: 'Active tenant lifecycle & moves',
-        screen: 'AdminTenants',
-        icon: 'layers',
-      },
-    ],
-  },
-  {
     id: 'operations-content',
     title: 'OPERATIONS & CONTENT',
     items: [

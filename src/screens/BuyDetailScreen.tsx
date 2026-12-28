@@ -20,7 +20,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { getProperty, getPropertyMedia } from '../api/properties';
-import { AppText, Button, Card, ErrorView, Icon, LoadingView, OwnerContactCard, RemoteImage, Screen } from '../components';
+import { AppText, Button, Card, ErrorView, Icon, LoadingView, OwnerContactCard, PropertyLocationMapCard, RemoteImage, Screen } from '../components';
 import { PropertyMediaSlide } from '../components/PropertyMediaSlide';
 import { colors, radius, spacing } from '../theme';
 import { isVideoMedia, resolveMediaUrl } from '../utils/media';
@@ -341,6 +341,20 @@ export function BuyDetailScreen() {
               </AppText>
             </Card>
           ) : null}
+
+          {/* Location Map under Amenities */}
+          <PropertyLocationMapCard
+            address={[property.location, property.city].filter(Boolean).join(', ')}
+            latitude={property.latitude}
+            longitude={property.longitude}
+            mapUrl={
+              typeof property.mapUrl === 'string'
+                ? property.mapUrl
+                : typeof property.locationUrl === 'string'
+                ? property.locationUrl
+                : undefined
+            }
+          />
 
           {/* Verified Owner / Seller Contact Card (With Free Contact Unlocks) */}
           <Card style={styles.card}>

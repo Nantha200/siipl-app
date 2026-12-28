@@ -90,13 +90,13 @@ const LIST_ENDPOINTS: Record<PmsAdminModule, string> = {
   properties: '/admin/properties',
   rent: '/admin/rent/properties',
   lease: '/properties/lease',
-  enquiries: '/enquiries',
+  enquiries: '/admin/user-enquiries',
   visits: '/property-visits',
   interests: '/property-interests/admin/all',
   onboarding: '/admin/tenant-onboarding',
   applications: '/admin/tenant-applications',
   invitations: '/tenant-application-invitations',
-  staff: '/pms-users',
+  staff: '/admin/staff',
   blogs: '/admin/blogs',
   testimonials: '/testimonials/admin',
 };
@@ -196,13 +196,22 @@ function requireId(id: Id): string {
   return encodeURIComponent(value);
 }
 
-function normalizeStaffRole(value: unknown): 'STAFF' | 'PMS_ADMIN' {
-  const requestedRole = String(value ?? '')
-    .trim()
-    .toUpperCase();
-  const role = requestedRole === 'ADMIN' ? 'PMS_ADMIN' : requestedRole;
-  if (role !== 'STAFF' && role !== 'PMS_ADMIN') {
-    throw new Error('Staff role must be STAFF or PMS_ADMIN.');
+const VALID_STAFF_ROLES = [
+  'ADMIN',
+  'COMPANY_REAL_ESTATE_AGENT',
+  'COMPANY_FIELD_OFFICER',
+  'SUPER_ADMIN',
+  'COMPANY_COMPLIANCE_OFFICER',
+  'FREELANCER',
+  'PROPERTY_MANAGER',
+  'STAFF',
+  'PMS_ADMIN',
+] as const;
+
+function normalizeStaffRole(value: unknown): string {
+  const role = String(value ?? '').trim().toUpperCase();
+  if (!role || !(VALID_STAFF_ROLES as readonly string[]).includes(role)) {
+    throw new Error(`Invalid staff role. Choose one of: ${VALID_STAFF_ROLES.slice(0, 7).join(', ')}.`);
   }
   return role;
 }
@@ -319,7 +328,20 @@ export async function getPmsAdminRecords<T = Record<string, unknown>>(
     params.role.trim()
   ) {
     const role = encodeURIComponent(normalizeStaffRole(params.role));
-    return requestList<T>(`/pms-users/role/${role}`, 'staff users');
+    return requestList<T>(`/admin/staff/role/${role}`, 'staff users');
+  }
+  if (module === 'enquiries') {
+    const queryParams = { size: 100, ...params };
+    try {
+      return await requestAllPages<T>(
+        LIST_ENDPOINTS.enquiries,
+        'customer enquiries',
+        queryParams,
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      return requestList<T>('/enquiries', 'customer enquiries', params);
+    }
   }
   if (module === 'onboarding') {
     const queryParams = { ...params };
@@ -839,7 +861,7 @@ export async function getPmsAdminRecordDetail<T = unknown>(
       : module === 'lease'
       ? `/properties/details/${key}`
       : module === 'staff'
-      ? `/pms-users/${key}`
+      ? `/admin/staff/${key}`
       : module === 'testimonials'
       ? `/testimonials/admin/${key}`
       : module === 'onboarding'
@@ -949,7 +971,7 @@ export async function createPmsAdminRecord<T = unknown>(
       : module === 'testimonials'
       ? '/testimonials/admin'
       : module === 'staff'
-      ? '/pms-users'
+      ? '/admin/staff'
       : module === 'invitations'
       ? '/tenant-application-invitations'
       : LIST_ENDPOINTS[module];
@@ -1043,7 +1065,7 @@ export async function updatePmsAdminRecord<T = unknown>(
       : module === 'testimonials'
       ? `/testimonials/admin/${key}`
       : module === 'staff'
-      ? `/pms-users/${key}`
+      ? `/admin/staff/${key}`
       : module === 'blogs'
       ? `/admin/blogs/${key}`
       : `${LIST_ENDPOINTS[module]}/${key}`;
@@ -1143,7 +1165,7 @@ export async function deletePmsAdminRecord(
       : module === 'testimonials'
       ? `/testimonials/admin/${key}`
       : module === 'staff'
-      ? `/pms-users/${key}`
+      ? `/admin/staff/${key}`
       : `${LIST_ENDPOINTS[module]}/${key}`;
   try {
     await requestMutation<unknown>('delete', endpoint);
@@ -1588,7 +1610,7 @@ export async function runPmsAdminAction(
       if (!newPassword || newPassword !== confirmPassword) {
         throw new Error('Enter matching new and confirmation passwords.');
       }
-      return requestMutation('put', `/pms-users/${key}/password`, {
+      return requestMutation('put', `/admin/staff/${key}/password`, {
         newPassword,
         confirmPassword,
         password: newPassword,
@@ -1600,7 +1622,7 @@ export async function runPmsAdminAction(
     }
     const response = await http.request<unknown>({
       method: 'patch',
-      url: `/pms-users/${key}/${action}`,
+      url: `/admin/staff/${key}/${action}`,
     });
     assertMutationSucceeded(
       response.data,

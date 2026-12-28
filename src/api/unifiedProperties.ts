@@ -180,12 +180,26 @@ export async function updateUnifiedProperty(
   propertyId: Id,
   payload: Record<string, unknown>,
   role?: UserRole | null,
+  listingType?: ReviewPropertyType,
 ): Promise<unknown> {
   const id = requireId(propertyId);
-  const url = `${prefixForRole(role)}/${id}`;
-  const res = await http.put<unknown>(url, payload);
-  assertOk(res.data, 'Unable to update property.');
-  return res.data;
+  const primaryUrl = `${prefixForRole(role)}/${id}`;
+  const fallbackUrl =
+    listingType === 'LEASE' && !isAgentRole(role)
+      ? `/admin/lease/properties/${id}`
+      : undefined;
+  try {
+    const res = await http.put<unknown>(primaryUrl, payload);
+    assertOk(res.data, 'Unable to update property.');
+    return res.data;
+  } catch (err) {
+    if (fallbackUrl && err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+      const res = await http.put<unknown>(fallbackUrl, payload);
+      assertOk(res.data, 'Unable to update property.');
+      return res.data;
+    }
+    throw err;
+  }
 }
 
 export async function deleteUnifiedProperty(
@@ -205,11 +219,33 @@ export async function deleteUnifiedProperty(
 export async function listUnifiedPropertyMedia(
   propertyId: Id,
   role?: UserRole | null,
+  listingType?: ReviewPropertyType,
 ): Promise<UnifiedMediaItem[]> {
   const id = requireId(propertyId);
-  const url = `${prefixForRole(role)}/${id}/media`;
-  const data = await apiGet<unknown>(url);
-  return extractList<UnifiedMediaItem>(data);
+  const primaryUrl =
+    listingType === 'LEASE' && !isAgentRole(role)
+      ? `/admin/lease/${id}/media`
+      : `${prefixForRole(role)}/${id}/media`;
+  const fallbackUrl =
+    listingType === 'LEASE'
+      ? `${prefixForRole(role)}/${id}/media`
+      : listingType === 'RENT' && !isAgentRole(role)
+      ? `/admin/rent/${id}/media`
+      : undefined;
+
+  try {
+    const data = await apiGet<unknown>(primaryUrl);
+    const items = extractList<UnifiedMediaItem>(data);
+    if (items.length > 0 || !fallbackUrl) return items;
+    const fallbackData = await apiGet<unknown>(fallbackUrl).catch(() => null);
+    return fallbackData ? extractList<UnifiedMediaItem>(fallbackData) : items;
+  } catch (err) {
+    if (fallbackUrl && err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+      const fallbackData = await apiGet<unknown>(fallbackUrl);
+      return extractList<UnifiedMediaItem>(fallbackData);
+    }
+    throw err;
+  }
 }
 
 export async function uploadUnifiedPropertyMedia(
@@ -221,29 +257,54 @@ export async function uploadUnifiedPropertyMedia(
     isPrimary?: boolean;
   },
   role?: UserRole | null,
+  listingType?: ReviewPropertyType,
 ): Promise<unknown> {
   const id = requireId(propertyId);
-  const url = `${prefixForRole(role)}/${id}/upload-media`;
-  const formData = new FormData();
-  formData.append('file', {
-    uri: input.file.uri.trim(),
-    name: input.file.name,
-    type: input.file.type || (input.mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg'),
-  } as unknown as Blob);
-  formData.append('mediaType', input.mediaType);
-  if (typeof input.displayOrder === 'number') {
-    formData.append('displayOrder', String(input.displayOrder));
-  }
-  if (typeof input.isPrimary === 'boolean') {
-    formData.append('isPrimary', String(input.isPrimary));
-  }
-  const res = await http.post<unknown>(url, formData, {
+  const buildForm = () => {
+    const formData = new FormData();
+    formData.append('file', {
+      uri: input.file.uri.trim(),
+      name: input.file.name,
+      type: input.file.type || (input.mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg'),
+    } as unknown as Blob);
+    formData.append('mediaType', input.mediaType);
+    if (typeof input.displayOrder === 'number') {
+      formData.append('displayOrder', String(input.displayOrder));
+    }
+    if (typeof input.isPrimary === 'boolean') {
+      formData.append('isPrimary', String(input.isPrimary));
+    }
+    return formData;
+  };
+  const postConfig = {
     timeout: ENV.UPLOAD_TIMEOUT_MS,
     headers: { 'Content-Type': 'multipart/form-data' },
     transformRequest: (data: unknown) => data,
-  });
-  assertOk(res.data, 'Unable to upload media.');
-  return res.data;
+  };
+
+  const primaryUrl =
+    listingType === 'LEASE' && !isAgentRole(role)
+      ? `/admin/lease/${id}/upload-media`
+      : `${prefixForRole(role)}/${id}/upload-media`;
+  const fallbackUrl =
+    listingType === 'LEASE' && !isAgentRole(role)
+      ? `/admin/properties/${id}/upload-media`
+      : listingType === 'RENT' && !isAgentRole(role)
+      ? `/admin/rent/${id}/upload-media`
+      : undefined;
+
+  try {
+    const res = await http.post<unknown>(primaryUrl, buildForm(), postConfig);
+    assertOk(res.data, 'Unable to upload media.');
+    return res.data;
+  } catch (err) {
+    if (fallbackUrl && err instanceof ApiError && err.status === 404) {
+      const res = await http.post<unknown>(fallbackUrl, buildForm(), postConfig);
+      assertOk(res.data, 'Unable to upload media.');
+      return res.data;
+    }
+    throw err;
+  }
 }
 
 export async function updateUnifiedPropertyMedia(
@@ -255,25 +316,51 @@ export async function updateUnifiedPropertyMedia(
     isPrimary?: boolean;
   },
   role?: UserRole | null,
+  listingType?: ReviewPropertyType,
 ): Promise<unknown> {
   const pid = requireId(propertyId);
   const mid = requireId(mediaId, 'media');
-  const url = `${prefixForRole(role)}/${pid}/media/${mid}`;
-  const res = await http.put<unknown>(url, undefined, { params });
-  assertOk(res.data, 'Unable to update media metadata.');
-  return res.data;
+  const primaryUrl =
+    listingType === 'LEASE' && !isAgentRole(role)
+      ? `/admin/lease/${pid}/media/${mid}`
+      : `${prefixForRole(role)}/${pid}/media/${mid}`;
+  try {
+    const res = await http.put<unknown>(primaryUrl, undefined, { params });
+    assertOk(res.data, 'Unable to update media metadata.');
+    return res.data;
+  } catch (err) {
+    if (listingType === 'LEASE' && !isAgentRole(role) && err instanceof ApiError && err.status === 404) {
+      const res = await http.put<unknown>(`/admin/properties/${pid}/media/${mid}`, undefined, { params });
+      assertOk(res.data, 'Unable to update media metadata.');
+      return res.data;
+    }
+    throw err;
+  }
 }
 
 export async function deleteUnifiedPropertyMedia(
   propertyId: Id,
   mediaId: Id,
   role?: UserRole | null,
+  listingType?: ReviewPropertyType,
 ): Promise<void> {
   const pid = requireId(propertyId);
   const mid = requireId(mediaId, 'media');
-  const url = `${prefixForRole(role)}/${pid}/media/${mid}`;
-  const res = await http.delete<unknown>(url);
-  assertOk(res.data, 'Unable to delete media.');
+  const primaryUrl =
+    listingType === 'LEASE' && !isAgentRole(role)
+      ? `/admin/lease/${pid}/media/${mid}`
+      : `${prefixForRole(role)}/${pid}/media/${mid}`;
+  try {
+    const res = await http.delete<unknown>(primaryUrl);
+    assertOk(res.data, 'Unable to delete media.');
+  } catch (err) {
+    if (listingType === 'LEASE' && !isAgentRole(role) && err instanceof ApiError && err.status === 404) {
+      const res = await http.delete<unknown>(`/admin/properties/${pid}/media/${mid}`);
+      assertOk(res.data, 'Unable to delete media.');
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function listUnifiedPropertyAgreements(
@@ -472,11 +559,34 @@ export async function moveUnifiedPropertyToPending(
 ): Promise<unknown> {
   const id = requireId(propertyId);
   const scope = listingType === 'LEASE' ? 'lease' : 'rent';
-  return putWithPostFallback(
-    `/admin/${scope}/${id}/pending`,
-    undefined,
-    'Unable to move property to pending.',
-  );
+  const candidates =
+    listingType === 'LEASE'
+      ? [
+          `/admin/lease/properties/${id}/pending`,
+          `/admin/properties/${id}/pending`,
+          `/admin/${scope}/${id}/pending`,
+        ]
+      : [
+          `/admin/${scope}/${id}/pending`,
+          `/admin/properties/${id}/pending`,
+        ];
+  let lastError: unknown;
+  for (const url of candidates) {
+    try {
+      return await putWithPostFallback(
+        url,
+        undefined,
+        'Unable to move property to pending.',
+      );
+    } catch (err) {
+      lastError = err;
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
 }
 
 export async function submitUnifiedBatchReview(
@@ -506,16 +616,60 @@ export async function getUnifiedPropertyReviewHistory(
   role?: UserRole | null,
   mediaId?: Id,
 ): Promise<PropertyReviewHistoryEntry[]> {
-  if (isAgentRole(role)) {
-    const id = requireId(propertyId);
-    const scope = listingType === 'LEASE' ? 'lease' : 'rent';
-    const mediaPath = mediaId === undefined ? '' : `/media/${requireId(mediaId, 'media')}`;
-    const data = await apiGet<unknown>(
-      `/agent/${scope}/${id}${mediaPath}/review-history`,
-    );
-    return extractList<PropertyReviewHistoryEntry>(data);
+  const id = requireId(propertyId);
+  const scope = listingType === 'LEASE' ? 'lease' : 'rent';
+  const mediaPath =
+    mediaId === undefined ? '' : `/media/${requireId(mediaId, 'media')}`;
+
+  if (mediaId !== undefined) {
+    if (isAgentRole(role)) {
+      const data = await apiGet<unknown>(
+        `/agent/${scope}/${id}${mediaPath}/review-history`,
+      );
+      return extractList<PropertyReviewHistoryEntry>(data);
+    }
+    return getPropertyReviewHistory(listingType, propertyId, mediaId);
   }
-  return getPropertyReviewHistory(listingType, propertyId, mediaId);
+
+  const otherScope = scope === 'lease' ? 'rent' : 'lease';
+  const candidates = isAgentRole(role)
+    ? [
+        `/agent/properties/${id}/review-history`,
+        `/agent/${scope}/${id}/review-history`,
+        `/admin/properties/${id}/review-history`,
+        `/admin/${scope}/${id}/review-history`,
+        `/agent/${otherScope}/${id}/review-history`,
+        `/admin/${otherScope}/${id}/review-history`,
+      ]
+    : [
+        `/admin/properties/${id}/review-history`,
+        `/admin/${scope}/${id}/review-history`,
+        ...(listingType === 'LEASE'
+          ? [`/admin/lease/properties/${id}/review-history`]
+          : []),
+        `/agent/properties/${id}/review-history`,
+        `/agent/${scope}/${id}/review-history`,
+        `/admin/${otherScope}/${id}/review-history`,
+      ];
+
+  let anySuccess = false;
+  let lastError: unknown;
+
+  for (const url of candidates) {
+    try {
+      const data = await apiGet<unknown>(url);
+      anySuccess = true;
+      const list = extractList<PropertyReviewHistoryEntry>(data);
+      if (list.length > 0) return list;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!anySuccess && lastError) {
+    throw lastError;
+  }
+  return [];
 }
 
 export async function getGlobalComplianceReviewHistory(

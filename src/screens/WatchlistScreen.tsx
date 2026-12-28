@@ -139,32 +139,6 @@ export function WatchlistScreen() {
             </AppText>
           </View>
         </View>
-
-        {/* Inline Segmented Tabs (All | Rent | Lease) */}
-        <View style={styles.segmentRow}>
-          {([
-            { id: 'ALL' as const, label: `All (${items.length})` },
-            { id: 'RENT' as const, label: `Rent (${rentCount})` },
-            { id: 'LEASE' as const, label: `Lease (${leaseCount})` },
-          ]).map(seg => {
-            const active = filterType === seg.id;
-            return (
-              <Pressable
-                key={seg.id}
-                onPress={() => setFilterType(seg.id)}
-                style={[styles.segmentPill, active && styles.segmentPillActive]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}>
-                <AppText
-                  variant="caption"
-                  color={active ? '#17365D' : '#CBD5E1'}
-                  style={[styles.segmentText, active && styles.segmentTextActive]}>
-                  {seg.label}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
       </View>
 
       {/* Watchlist Items or Empty State */}
@@ -210,7 +184,7 @@ export function WatchlistScreen() {
             <AppText variant="body" color={colors.muted} style={styles.emptyMessage}>
               {filterType !== 'ALL'
                 ? `Switch to All or explore verified ${filterType.toLowerCase()} homes to shortlist favourites.`
-                : 'Tap the heart icon on any verified rental or lease home to shortlist and compare it here.'}
+                : 'Tap the heart icon on any verified lease home to shortlist and compare it here.'}
             </AppText>
 
             {filterType !== 'ALL' ? (
@@ -228,12 +202,6 @@ export function WatchlistScreen() {
                   onPress={() => nav.navigate('Tabs', { screen: 'LeaseTab' })}
                   style={styles.exploreBtn}
                 />
-                <Button
-                  label="Browse Rent"
-                  variant="outline"
-                  onPress={() => nav.navigate('RentListings')}
-                  style={styles.exploreBtn}
-                />
               </View>
             )}
           </View>
@@ -242,6 +210,11 @@ export function WatchlistScreen() {
         <FlatList
           data={displayedItems}
           keyExtractor={item => `watchlist-${item.id}-${item.listingType}`}
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: Math.max(insets.bottom, 16) + 92 },
@@ -317,18 +290,15 @@ export function WatchlistScreen() {
                       <Icon name="crown" size={11} color="#FFFFFF" strokeWidth={1.8} />
                     ) : null}
                     <AppText style={styles.typeBadgeText}>
-                      {isLease ? 'FOR LEASE' : item.propertyType ? item.propertyType.toUpperCase() : 'FOR RENT'}
+                      {isLease ? 'FOR LEASE' : item.propertyType ? item.propertyType.toUpperCase() : 'FOR LEASE'}
                     </AppText>
                   </View>
 
-                  <Pressable
+                  <View
                     style={styles.heartButtonCircle}
-                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    onPress={() => setConfirmRemoveItem(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Remove from watchlist">
+                    accessibilityLabel="Saved in watchlist">
                     <Icon name="heart" size={16} color="#EF4444" fill="#EF4444" strokeWidth={0} />
-                  </Pressable>
+                  </View>
 
                   {item.location ? (
                     <View style={styles.imageBottomPill}>
@@ -409,7 +379,7 @@ export function WatchlistScreen() {
                         <View style={styles.nbSpecIconRow}>
                           <Icon name={bathsLabel ? 'bath' : 'home'} size={11} color="#0F172A" />
                           <AppText variant="label" color="#0F172A" numberOfLines={1}>
-                            {bathsLabel || (isLease ? 'Lease' : 'Rent')}
+                            {bathsLabel || 'Lease'}
                           </AppText>
                         </View>
                         <AppText variant="caption" color="#64748B" numberOfLines={1}>

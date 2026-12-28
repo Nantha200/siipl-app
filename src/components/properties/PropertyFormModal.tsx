@@ -20,6 +20,7 @@ import {
   Icon,
   TextField,
 } from '../index';
+import { PropertyLocationPicker } from './PropertyLocationPicker';
 import {
   createUnifiedProperty,
   updateUnifiedProperty,
@@ -428,6 +429,7 @@ export function PropertyFormModal({
                 isPrimary: item.mediaType === 'IMAGE' && i === 0,
               },
               role,
+              form.lookingFor,
             );
           } catch (uploadErr) {
             failedMedia.push(item);
@@ -824,6 +826,30 @@ export function PropertyFormModal({
               value={form.landmarks}
               onChangeText={v => setField('landmarks', v)}
               placeholder="Nearby metro, school, or landmark"
+            />
+            <PropertyLocationPicker
+              latitude={form.latitude}
+              longitude={form.longitude}
+              onChangeCoords={(lat, lng, generatedMapUrl) => {
+                setForm(prev => ({
+                  ...prev,
+                  latitude: lat,
+                  longitude: lng,
+                  ...(generatedMapUrl && !prev.mapUrl.trim()
+                    ? { mapUrl: generatedMapUrl }
+                    : {}),
+                }));
+              }}
+              onReverseGeocode={geo => {
+                setForm(prev => ({
+                  ...prev,
+                  fullAddress: prev.fullAddress.trim() || geo.fullAddress || '',
+                  area: prev.area.trim() || geo.area || '',
+                  city: prev.city.trim() || geo.city || '',
+                  state: prev.state.trim() || geo.state || '',
+                  pincode: prev.pincode.trim() || geo.pincode || '',
+                }));
+              }}
             />
             <TextField
               label="Google Maps URL (auto-fills Lat/Lng)"
