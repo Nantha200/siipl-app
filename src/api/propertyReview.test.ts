@@ -85,7 +85,7 @@ describe('property review API', () => {
   });
 
   it('uses the specific media-review and media-history endpoints', async () => {
-    mockedHttp.put.mockResolvedValue({ data: { success: true } } as never);
+    mockedHttp.post.mockResolvedValue({ data: { success: true } } as never);
     mockedHttp.get.mockResolvedValue({ data: [] } as never);
 
     await reviewPropertyMedia('LEASE', 12, 31, {
@@ -94,7 +94,7 @@ describe('property review API', () => {
     });
     await getPropertyReviewHistory('LEASE', 12, 31);
 
-    expect(mockedHttp.put).toHaveBeenCalledWith(
+    expect(mockedHttp.post).toHaveBeenCalledWith(
       '/admin/lease/12/media/31/review',
       { action: 'REPLACE_REQUESTED', note: 'The image is blurry.' },
     );
