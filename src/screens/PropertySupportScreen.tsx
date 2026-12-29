@@ -37,7 +37,7 @@ const QUICK_ACTIONS = [
     title: 'My Site Visits',
     desc: 'Manage your visits and share feedback.',
     route: 'MyVisits' as const,
-    icon: 'star' as const,
+    icon: 'calendar' as const,
     badge: 'MY BOOKINGS',
     accent: 'gold' as const,
   },
@@ -49,6 +49,15 @@ const QUICK_ACTIONS = [
     icon: 'fileText' as const,
     badge: 'TENANCY',
     accent: 'navy' as const,
+  },
+  {
+    id: 'reviews',
+    title: 'Reviews & Testimonials',
+    desc: 'Read customer stories and share feedback.',
+    route: 'Testimonials' as const,
+    icon: 'star' as const,
+    badge: 'REVIEWS',
+    accent: 'gold' as const,
   },
 ];
 

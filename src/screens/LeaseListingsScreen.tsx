@@ -128,7 +128,7 @@ export function LeaseListingsScreen() {
   useEffect(() => sessionStore.subscribe(setSession), []);
   const isOwner = session?.user?.role === 'OWNER' || session?.user?.role === 'ADMIN';
 
-  const [listingMode, setListingMode] = useState<ListingMode>(hasStackHeader ? 'LEASE' : 'ALL');
+  const [listingMode, setListingMode] = useState<ListingMode>('LEASE');
   const [selectedType, setSelectedType] = useState('ALL');
   const [sortMode, setSortMode] = useState<SortMode>('FEATURED');
   const [searchQuery, setSearchQuery] = useState(
@@ -177,13 +177,18 @@ export function LeaseListingsScreen() {
     selectedNearby.length;
 
   const { data: properties, loading, error, reload } = useAsync<RentProperty[]>(
-    () => (hasStackHeader ? getLeaseProperties() : getAllRentalListings()),
+    () => getLeaseProperties(),
     [hasStackHeader],
-    { cacheKey: hasStackHeader ? 'lease_properties_0_100' : 'explore_all_properties_0_100' },
+    { cacheKey: 'lease_properties_0_100' },
   );
 
   const availableProperties = useMemo(
-    () => (properties ?? []).filter(isPropertyAvailableForCustomer),
+    () =>
+      (properties ?? []).filter(
+        p =>
+          isPropertyAvailableForCustomer(p) &&
+          String(p.listingType || p.rentLeaseType || '').toUpperCase() === 'LEASE',
+      ),
     [properties],
   );
 

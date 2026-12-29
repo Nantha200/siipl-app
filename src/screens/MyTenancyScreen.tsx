@@ -3449,7 +3449,7 @@ export function MyTenancyScreen() {
                         </AppText>
                       ) : null}
                       <Button
-                        label={invExpired ? 'Invitation Expired' : 'Accept Invitation & Apply'}
+                        label={invExpired ? 'Invitation Expired' : 'Accept Invitation'}
                         onPress={() => handleAcceptInvitation(invitation)}
                         loading={acceptingInvitationId === invitation.invitationId}
                         disabled={invExpired || !!acceptingInvitationId || !!pendingInvitationAcceptance}

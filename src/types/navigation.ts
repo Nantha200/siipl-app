@@ -66,6 +66,7 @@ export type RootStackParamList = {
   About: { section?: 'OurStory' | 'OurTeam' } | undefined;
   Contact: undefined;
   Blogs: undefined;
+  Testimonials: undefined;
   Notifications: undefined;
   ServiceDetail: { slug: ServiceSlug };
   ServiceComingSoon:

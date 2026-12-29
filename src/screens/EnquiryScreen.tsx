@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import { sessionStore } from '../api/auth';
@@ -38,8 +39,13 @@ const PROPERTY_TYPE_OPTIONS = [
   'Other',
 ] as const;
 
+const BEDROOM_OPTIONS = ['1 BHK', '2 BHK', '3 BHK', '4+ BHK', 'NO_PREFERENCE'] as const;
+const PREFERRED_FOR_OPTIONS = ['BOYS', 'GIRLS', 'FAMILIES'] as const;
+const CONTACT_METHOD_OPTIONS = ['PHONE', 'EMAIL', 'BOTH'] as const;
+
 export function EnquiryScreen() {
   const nav = useNavigation<Nav>();
+  const insets = useSafeAreaInsets();
   const route = useRoute<Route>();
   const hasSubmittedRef = useRef(false);
   const [customPropertyType, setCustomPropertyType] = useState('');
@@ -67,6 +73,10 @@ export function EnquiryScreen() {
         propertyType: matchedPropType,
         monthlyBudget: budgetStr,
         moveInDate: '',
+        bedroomPreference: '' as '' | typeof BEDROOM_OPTIONS[number],
+        numberOfOccupants: '1',
+        preferredFor: '' as '' | typeof PREFERRED_FOR_OPTIONS[number],
+        preferredContactMethod: 'PHONE' as '' | typeof CONTACT_METHOD_OPTIONS[number],
         topic: params?.propertyTitle ? 'Rental & Leasing Questions' : TOPIC_PRESETS[0],
         message: defaultMessage,
       };
@@ -162,6 +172,9 @@ export function EnquiryScreen() {
       Boolean(route.params?.propertyId) ||
       form.topic === 'Leasing Questions';
 
+    const occupantsDigits = form.numberOfOccupants.replace(/\D/g, '');
+    const occupantsNum = occupantsDigits ? Number(occupantsDigits) : undefined;
+
     const payload: EnquiryPayload = {
       name: form.name.trim(),
       phone: form.phone.trim(),
@@ -171,6 +184,10 @@ export function EnquiryScreen() {
       propertyType: resolvedPropertyType || 'Apartment',
       monthlyBudget: budgetNum,
       preferredMoveInDate: form.moveInDate.trim() || undefined,
+      bedroomPreference: form.bedroomPreference || undefined,
+      numberOfOccupants: occupantsNum,
+      preferredFor: form.preferredFor || undefined,
+      preferredContactMethod: form.preferredContactMethod || undefined,
       propertyId: route.params?.propertyId,
       enquiryType: isRentOrLeaseRequirement
         ? route.params?.listingType || 'RENT'
@@ -256,18 +273,29 @@ export function EnquiryScreen() {
 
   return (
     <Screen keyboardAware>
-      {/* Header */}
-      <View style={styles.header}>
+      {/* Unified Navy Header matching Support & Assistance */}
+      <View style={[styles.header, { marginTop: -insets.top, paddingTop: Math.max(insets.top, 28) + 16 }]}>
         <View style={styles.brandRow}>
+          <Pressable
+            onPress={() => nav.goBack()}
+            hitSlop={8}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+              Back
+            </AppText>
+          </Pressable>
           <View style={styles.brandDot} />
-          <AppText variant="caption" color={colors.primary} style={styles.brandSubtitle}>
+          <AppText variant="caption" color="#E2E8F0" style={styles.brandSubtitle}>
             CUSTOMER CONCIERGE DESK
           </AppText>
         </View>
-        <AppText variant="h2" color={colors.ink} style={styles.headerTitle}>
+        <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle}>
           Get in Touch
         </AppText>
-        <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
+        <AppText variant="body" color="#CBD5E1" style={styles.headerSubtitle}>
           Need property guidance, architectural advisory, or contract details? Submit your enquiry below.
         </AppText>
       </View>
@@ -413,8 +441,7 @@ export function EnquiryScreen() {
 
         <TextField
           label="Monthly Budget (₹)"
-          required
-          placeholder="e.g. 25000"
+          placeholder="Enter budget"
           keyboardType="numeric"
           value={form.monthlyBudget}
           onChangeText={t => {
@@ -427,7 +454,6 @@ export function EnquiryScreen() {
 
         <TextField
           label="Preferred Move-in Date"
-          required
           placeholder="YYYY-MM-DD"
           pickerMode="date"
           value={form.moveInDate}
@@ -438,25 +464,76 @@ export function EnquiryScreen() {
           error={errors.moveInDate}
         />
 
-        {/* Topic Selector Chips */}
+        {/* Bedroom Preference (Optional) */}
         <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Enquiry Purpose
+          Bedroom Preference
         </AppText>
         <View style={styles.topicRow}>
-          {TOPIC_PRESETS.map(top => {
-            const active = form.topic === top;
+          {BEDROOM_OPTIONS.map(opt => {
+            const active = form.bedroomPreference === opt;
             return (
               <Pressable
-                key={top}
+                key={opt}
                 style={[styles.topicChip, active && styles.topicChipActive]}
-                onPress={() => setForm(f => ({ ...f, topic: top }))}>
+                onPress={() => setForm(f => ({ ...f, bedroomPreference: active ? '' : opt }))}>
                 <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
-                  {top}
+                  {opt === 'NO_PREFERENCE' ? 'No Preference' : opt}
                 </AppText>
               </Pressable>
             );
           })}
         </View>
+
+        <TextField
+          label="Number of Occupants"
+          placeholder="e.g. 2"
+          keyboardType="number-pad"
+          maxLength={2}
+          value={form.numberOfOccupants}
+          onChangeText={t => setForm(f => ({ ...f, numberOfOccupants: t.replace(/\D/g, '') }))}
+        />
+
+        {/* Preferred For (Optional) */}
+        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+          Preferred For
+        </AppText>
+        <View style={styles.topicRow}>
+          {PREFERRED_FOR_OPTIONS.map(opt => {
+            const active = form.preferredFor === opt;
+            return (
+              <Pressable
+                key={opt}
+                style={[styles.topicChip, active && styles.topicChipActive]}
+                onPress={() => setForm(f => ({ ...f, preferredFor: active ? '' : opt }))}>
+                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
+                  {opt.charAt(0) + opt.slice(1).toLowerCase()}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Preferred Contact Method (Optional) */}
+        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+          Preferred Contact Method
+        </AppText>
+        <View style={styles.topicRow}>
+          {CONTACT_METHOD_OPTIONS.map(opt => {
+            const active = form.preferredContactMethod === opt;
+            return (
+              <Pressable
+                key={opt}
+                style={[styles.topicChip, active && styles.topicChipActive]}
+                onPress={() => setForm(f => ({ ...f, preferredContactMethod: active ? '' : opt }))}>
+                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
+                  {opt.charAt(0) + opt.slice(1).toLowerCase()}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Message */}
 
         <TextField
           label="Detailed Message or Questions"
@@ -512,32 +589,48 @@ export function EnquiryScreen() {
 
 const styles = StyleSheet.create({
   header: {
+    backgroundColor: '#17365D',
+    marginHorizontal: -spacing.lg,
     marginBottom: spacing.lg,
-    paddingTop: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: 20,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    marginRight: 4,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 2,
+    marginBottom: 8,
   },
   brandDot: {
-    width: 6,
-    height: 6,
+    width: 7,
+    height: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+    backgroundColor: '#D4A843',
   },
   brandSubtitle: {
     fontWeight: '800',
-    letterSpacing: 0.8,
-    fontSize: 10,
+    letterSpacing: 0.9,
+    fontSize: 10.5,
   },
   headerTitle: {
-    marginBottom: 4,
+    marginBottom: 6,
+    fontWeight: '800',
   },
   headerSubtitle: {
-    lineHeight: 18,
-    fontSize: 12.5,
+    lineHeight: 19,
+    fontSize: 13,
   },
   contextCard: {
     flexDirection: 'row',

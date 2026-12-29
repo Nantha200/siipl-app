@@ -117,15 +117,15 @@ export function RootNavigator() {
           options={({ route }) => {
             const isNavyHeader = name === 'Enquiry' || name === 'MyVisits' || name === 'RentDetail';
             return {
-              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit',
+              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits',
               title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
               ...(isNavyHeader
                 ? {
-                    headerStyle: { backgroundColor: '#17365D' },
-                    headerTintColor: '#FFFFFF',
-                    headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' as const },
-                    headerShadowVisible: false,
-                  }
+                  headerStyle: { backgroundColor: '#17365D' },
+                  headerTintColor: '#FFFFFF',
+                  headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' as const },
+                  headerShadowVisible: false,
+                }
                 : {}),
             };
           }}
@@ -166,8 +166,8 @@ export function RootNavigator() {
   const initialRoute = session
     ? getRoleLandingRoute(normalizedRole).name
     : onboardingDone
-    ? 'AuthPortal'
-    : 'Onboarding';
+      ? 'AuthPortal'
+      : 'Onboarding';
 
   return (
     <NavigationContainer theme={theme} linking={linking}>

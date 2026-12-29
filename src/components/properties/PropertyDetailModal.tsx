@@ -24,6 +24,7 @@ import {
   TextField,
 } from '../index';
 import { PropertyMediaSlide } from '../PropertyMediaSlide';
+import { reviewPropertyMedia } from '../../api/propertyReview';
 import {
   deleteUnifiedPropertyAgreement,
   deleteUnifiedPropertyMedia,
@@ -1607,29 +1608,73 @@ function formatAuditRole(role: unknown): string {
                   );
                   const flagged =
                     String(m.reviewStatus ?? '').toUpperCase() === 'REPLACE_REQUESTED';
+                  const statusUpper = String(m.reviewStatus ?? 'PENDING').toUpperCase();
+                  const isApproved = statusUpper === 'APPROVED';
+                  const isVideoItem = isVideoMedia(m);
                   return (
                     <View
                       key={String(mid ?? idx)}
                       style={[
                         styles.mediaCard,
-                        flagged && { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' },
+                        {
+                          borderRadius: 16,
+                          borderWidth: 1.5,
+                          borderColor: isApproved ? '#86EFAC' : flagged ? '#F59E0B' : '#E2E8F0',
+                          backgroundColor: flagged ? '#FFFBEB' : '#FFFFFF',
+                          overflow: 'hidden',
+                        },
                       ]}>
                       {uri ? (
-                        <PropertyMediaSlide
-                          uri={uri}
-                          isVideo={isVideoMedia(m)}
-                          aspectRatio={16 / 9}
-                        />
+                        <View style={{ position: 'relative', borderRadius: 12, overflow: 'hidden' }}>
+                          <PropertyMediaSlide
+                            uri={uri}
+                            isVideo={isVideoItem}
+                            aspectRatio={16 / 9}
+                          />
+                          <View
+                            style={{
+                              position: 'absolute',
+                              top: 8,
+                              left: 8,
+                              backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 6,
+                            }}>
+                            <AppText style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 0.4 }}>
+                              {isVideoItem ? 'VIDEO' : 'PHOTO'}
+                            </AppText>
+                          </View>
+                          <View
+                            style={{
+                              position: 'absolute',
+                              top: 8,
+                              right: 8,
+                              backgroundColor: isApproved
+                                ? '#16A34A'
+                                : flagged
+                                  ? '#D97706'
+                                  : 'rgba(30, 41, 59, 0.85)',
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 999,
+                            }}>
+                            <AppText style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '700' }}>
+                              {isApproved ? '✓ Approved' : flagged ? 'Replace Requested' : 'Pending Review'}
+                            </AppText>
+                          </View>
+                        </View>
                       ) : null}
-                      <View style={styles.rowBetween}>
+                      <View style={[styles.rowBetween, { marginTop: 6 }]}>
                         <AppText variant="caption" color={colors.ink} style={{ fontWeight: '700' }}>
-                          #{idx + 1} · {String(m.mediaType ?? 'IMAGE')}
+                          Order {idx + 1} · {isVideoItem ? 'VIDEO' : 'IMAGE'}
                           {m.isPrimary ? ' · PRIMARY COVER' : ''}
                         </AppText>
                         <AppText
                           variant="caption"
-                          color={flagged ? '#B45309' : colors.muted}>
-                          {String(m.reviewStatus ?? 'PENDING')}
+                          color={isApproved ? '#15803D' : flagged ? '#B45309' : colors.muted}
+                          style={{ fontWeight: '700' }}>
+                          {isApproved ? 'Approved' : flagged ? 'Replace Requested' : 'Pending'}
                         </AppText>
                       </View>
                       {m.reviewNote ? (
@@ -1723,6 +1768,79 @@ function formatAuditRole(role: unknown): string {
                               );
                             }}
                           />
+                        </View>
+                      ) : null}
+
+                      {/* FO DECISION: Approve / Request Replace */}
+                      {mid !== undefined && propertyId !== undefined && (role === 'ADMIN' || role === 'COMPANY_FIELD_OFFICER') ? (
+                        <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9', gap: 6 }}>
+                          <AppText variant="caption" color="#64748B" style={{ fontSize: 10, fontWeight: '800', letterSpacing: 0.5 }}>
+                            FO DECISION:
+                          </AppText>
+                          <View style={{ flexDirection: 'row', gap: 8 }}>
+                            <Pressable
+                              disabled={busy}
+                              onPress={() =>
+                                void runAction('Approve media', () =>
+                                  reviewPropertyMedia(
+                                    listingType === 'LEASE' ? 'LEASE' : 'RENT',
+                                    propertyId,
+                                    mid,
+                                    { action: 'APPROVED' },
+                                  ),
+                                )
+                              }
+                              style={{
+                                flex: 1,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 4,
+                                paddingVertical: 8,
+                                borderRadius: 10,
+                                backgroundColor: '#ECFDF5',
+                                borderWidth: 1,
+                                borderColor: '#86EFAC',
+                                opacity: busy ? 0.6 : 1,
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Approve media">
+                              <AppText variant="caption" color="#15803D" style={{ fontWeight: '800' }}>
+                                ✓ Approve
+                              </AppText>
+                            </Pressable>
+                            <Pressable
+                              disabled={busy}
+                              onPress={() =>
+                                void runAction('Request replacement', () =>
+                                  reviewPropertyMedia(
+                                    listingType === 'LEASE' ? 'LEASE' : 'RENT',
+                                    propertyId,
+                                    mid,
+                                    { action: 'REPLACE_REQUESTED', note: 'Please replace this media item.' },
+                                  ),
+                                )
+                              }
+                              style={{
+                                flex: 1,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 4,
+                                paddingVertical: 8,
+                                borderRadius: 10,
+                                backgroundColor: '#FFFBEB',
+                                borderWidth: 1,
+                                borderColor: '#FCD34D',
+                                opacity: busy ? 0.6 : 1,
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Request replacement">
+                              <AppText variant="caption" color="#B45309" style={{ fontWeight: '800' }}>
+                                ↻ Request Replace
+                              </AppText>
+                            </Pressable>
+                          </View>
                         </View>
                       ) : null}
                     </View>

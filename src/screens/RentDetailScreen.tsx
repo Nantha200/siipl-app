@@ -222,7 +222,7 @@ export function RentDetailScreen() {
     heartbeat = setInterval(() => {
       const sessionId = visitModalSessionRef.current;
       if (AppState.currentState === 'active' && sessionId != null) {
-        void heartbeatVisitModal(sessionId).catch(() => {});
+        void heartbeatVisitModal(sessionId).catch(() => { });
       }
     }, 30000);
 
@@ -260,14 +260,14 @@ export function RentDetailScreen() {
     heartbeat = setInterval(() => {
       const sessionId = propertyViewSessionRef.current;
       if (AppState.currentState === 'active' && sessionId != null) {
-        void heartbeatPropertyViewActivity(sessionId).catch(() => {});
+        void heartbeatPropertyViewActivity(sessionId).catch(() => { });
       }
     }, 30000);
 
     const subscription = AppState.addEventListener('change', state => {
       const sessionId = propertyViewSessionRef.current;
       if (state !== 'active' && sessionId != null) {
-        void endPropertyViewActivity(sessionId).catch(() => {});
+        void endPropertyViewActivity(sessionId).catch(() => { });
         propertyViewSessionRef.current = null;
       } else if (state === 'active' && propertyViewSessionRef.current == null) {
         void startTracking();
@@ -280,7 +280,7 @@ export function RentDetailScreen() {
       if (heartbeat) clearInterval(heartbeat);
       const sessionId = propertyViewSessionRef.current;
       if (sessionId != null) {
-        void endPropertyViewActivity(sessionId).catch(() => {});
+        void endPropertyViewActivity(sessionId).catch(() => { });
         propertyViewSessionRef.current = null;
       }
     };
@@ -415,7 +415,7 @@ export function RentDetailScreen() {
             moveInDate: bookingForm.moveInDate,
             tenantCount: bookingForm.tenantCount,
           },
-        }).catch(() => {});
+        }).catch(() => { });
       }
       setBookingSuccess(true);
     } catch (e: any) {
@@ -436,21 +436,46 @@ export function RentDetailScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, listingType]);
 
+  const renderCurvedHeader = () => (
+    <View style={[styles.curvedHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+      <Pressable
+        onPress={() => nav.goBack()}
+        hitSlop={8}
+        style={styles.curvedBackBtn}
+        accessibilityRole="button"
+        accessibilityLabel="Go back">
+        <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+        <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+          Back
+        </AppText>
+      </Pressable>
+      <AppText variant="h2" color="#FFFFFF" style={styles.curvedHeaderTitle}>
+        Property Details
+      </AppText>
+    </View>
+  );
+
   if (loading) {
     return (
-      <Screen>
-        <LoadingView label="Loading property specifications..." />
+      <Screen padded={false} scroll={false}>
+        {renderCurvedHeader()}
+        <View style={{ flex: 1, paddingTop: spacing.xl }}>
+          <LoadingView label="Loading property specifications..." />
+        </View>
       </Screen>
     );
   }
 
   if (error || !property) {
     return (
-      <Screen>
-        <ErrorView
-          error={error ?? new Error('Property details could not be found.')}
-          onRetry={loadData}
-        />
+      <Screen padded={false} scroll={false}>
+        {renderCurvedHeader()}
+        <View style={{ flex: 1, paddingHorizontal: spacing.lg, paddingTop: spacing.lg }}>
+          <ErrorView
+            error={error ?? new Error('Property details could not be found.')}
+            onRetry={loadData}
+          />
+        </View>
       </Screen>
     );
   }
@@ -502,6 +527,7 @@ export function RentDetailScreen() {
   return (
     <Screen padded={false} scroll={false}>
       <View style={styles.container}>
+        {renderCurvedHeader()}
         <NetworkBanner />
         <ScrollView
           ref={scrollRef}
@@ -915,8 +941,8 @@ export function RentDetailScreen() {
                     typeof property.mapUrl === 'string'
                       ? property.mapUrl
                       : typeof property.locationUrl === 'string'
-                      ? property.locationUrl
-                      : undefined
+                        ? property.locationUrl
+                        : undefined
                   }
                 />
               </View>
@@ -960,15 +986,15 @@ export function RentDetailScreen() {
                       typeof property.mapUrl === 'string'
                         ? property.mapUrl
                         : typeof property.locationUrl === 'string'
-                        ? property.locationUrl
-                        : undefined;
+                          ? property.locationUrl
+                          : undefined;
                     const latitude = property.latitude;
                     const longitude = property.longitude;
                     const coordinateUrl =
                       latitude != null && longitude != null
                         ? mapsUrl(`${latitude},${longitude}`)
                         : mapsUrl(locationStr);
-                    void Linking.openURL(directMapUrl || coordinateUrl).catch(() => {});
+                    void Linking.openURL(directMapUrl || coordinateUrl).catch(() => { });
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${locationStr} on map`}
@@ -1218,8 +1244,8 @@ export function RentDetailScreen() {
                     typeof property.mapUrl === 'string'
                       ? property.mapUrl
                       : typeof property.locationUrl === 'string'
-                      ? property.locationUrl
-                      : undefined
+                        ? property.locationUrl
+                        : undefined
                   }
                 />
 
@@ -1534,16 +1560,41 @@ const styles = StyleSheet.create({
   noImgText: {
     fontWeight: '600',
   },
+  curvedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#17365D',
+    paddingHorizontal: spacing.lg,
+    paddingBottom: 14,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    zIndex: 30,
+  },
+  curvedBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  curvedHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
   floatingTopBar: {
     position: 'absolute',
-    top: spacing.md,
-    left: spacing.md,
-    right: spacing.md,
+    top: spacing.lg + 4,
+    left: spacing.lg,
+    right: spacing.lg,
     zIndex: 20,
     elevation: 6,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+
   },
   badgeRow: {
     flexDirection: 'row',

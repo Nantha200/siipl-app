@@ -168,10 +168,16 @@ export async function reviewPropertyMedia(
   input: { action: MediaReviewAction; note?: string },
 ): Promise<void> {
   requireReviewer();
-  const response = await http.put<unknown>(
-    `${propertyPath(type, propertyId)}/media/${requireId(mediaId)}/review`,
-    { action: input.action, note: input.note?.trim() || undefined },
-  );
+  const url = `${propertyPath(type, propertyId)}/media/${requireId(mediaId)}/review`;
+  const body = { action: input.action, note: input.note?.trim() || null };
+  let response: { data: unknown };
+  try {
+    response = await http.post<unknown>(url, body);
+  } catch (err: any) {
+    const status = err?.response?.status ?? err?.status;
+    if (status !== 404 && status !== 405) throw err;
+    response = await http.put<unknown>(url, body);
+  }
   requireSuccessfulResponse(response.data, 'The media review could not be saved.');
 }
 

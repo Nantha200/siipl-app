@@ -272,7 +272,7 @@ export function PropertyDashboardScreen() {
     let list = (rentals ?? []).filter(
       p =>
         isPropertyAvailableForCustomer(p) &&
-        (p.listingType || p.rentLeaseType)?.toUpperCase() !== 'RENT',
+        (p.listingType || p.rentLeaseType)?.toUpperCase() === 'LEASE',
     );
     if (quickFilter === 'LEASE') {
       list = list.filter(p => (p.listingType || p.rentLeaseType)?.toUpperCase() === 'LEASE');

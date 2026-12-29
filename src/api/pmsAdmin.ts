@@ -2008,7 +2008,7 @@ export async function getPmsPropertyInterestHistory(
   interestId: Id,
 ): Promise<unknown[]> {
   const role = cleanRole(sessionStore.getUser()?.role);
-  if (role !== 'STAFF' && role !== 'PMS_ADMIN') {
+  if (role !== 'STAFF' && role !== 'PMS_ADMIN' && role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
     throw new ApiError(
       'client',
       'Only PMS admins and staff can view property interest history.',
@@ -2026,7 +2026,7 @@ export async function addPmsPropertyInterestFollowup(
   payload: { status: string; note: string; nextFollowupAt?: string },
 ): Promise<unknown> {
   const role = cleanRole(sessionStore.getUser()?.role);
-  if (role !== 'STAFF' && role !== 'PMS_ADMIN') {
+  if (role !== 'STAFF' && role !== 'PMS_ADMIN' && role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
     throw new ApiError(
       'client',
       'Only PMS admins and staff can add a property interest follow-up.',

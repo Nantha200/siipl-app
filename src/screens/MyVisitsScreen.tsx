@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AppText, Card, ErrorView, Icon, Screen, PropertyVisitFeedbackModal, TextField } from '../components';
 import { sessionStore } from '../api/auth';
@@ -50,6 +51,7 @@ function todayKey(): string {
 
 export function MyVisitsScreen() {
   const nav = useNavigation<Nav>();
+  const insets = useSafeAreaInsets();
   const route = useRoute<RouteProp<RootStackParamList, 'MyVisits'>>();
   const [activeTab, setActiveTab] = useState<'VISITS' | 'FEEDBACK'>(route.params?.section ?? 'VISITS');
   const [bookings, setBookings] = useState<PropertyVisitBooking[]>([]);
@@ -297,18 +299,30 @@ export function MyVisitsScreen() {
 
   return (
     <Screen keyboardAware>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.brandDot} />
-          <AppText variant="caption" color={colors.primary} style={styles.eyebrow}>
-            CUSTOMER PORTAL
-          </AppText>
+      {/* Unified Curved Navy Header matching Tenancy Detail */}
+      <View style={[styles.header, { marginTop: -insets.top, paddingTop: Math.max(insets.top, 28) + 16 }]}>
+        <View style={styles.headerRow}>
+          <Pressable
+            onPress={() => nav.goBack()}
+            hitSlop={8}
+            style={styles.backPill}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Icon name="arrowLeft" size={14} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700' }}>
+              Back
+            </AppText>
+          </Pressable>
+          <View style={{ flex: 1 }}>
+            <AppText variant="caption" color="#CBD5E1" style={styles.eyebrow}>
+              CUSTOMER PORTAL
+            </AppText>
+            <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle} numberOfLines={1}>
+              My Site Visits &amp; Feedback
+            </AppText>
+          </View>
         </View>
-        <AppText variant="h2" color={colors.ink} style={styles.headerTitle}>
-          My Site Visits & Feedback
-        </AppText>
-        <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
+        <AppText variant="caption" color="#CBD5E1" style={styles.headerSubtitle}>
           Manage scheduled property walkthroughs, adjust dates, and share your inspection experience.
         </AppText>
       </View>
@@ -788,19 +802,28 @@ export function MyVisitsScreen() {
 
 const styles = StyleSheet.create({
   header: {
+    backgroundColor: '#17365D',
+    marginHorizontal: -spacing.lg,
     marginBottom: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
-  brandRow: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
+    gap: 12,
+    marginBottom: 8,
   },
-  brandDot: {
-    width: 6,
-    height: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+  backPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   eyebrow: {
     fontWeight: '800',
@@ -808,11 +831,12 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   headerTitle: {
-    marginBottom: 4,
+    fontWeight: '800',
+    fontSize: 18,
   },
   headerSubtitle: {
-    fontSize: 12.5,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 17,
   },
   tabBar: {
     flexDirection: 'row',

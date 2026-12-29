@@ -54,7 +54,11 @@ export function RentListingsScreen() {
 
   const filtered = useMemo(() => {
     if (!properties) return [];
-    let list = properties.filter(isPropertyAvailableForCustomer);
+    let list = properties.filter(
+      p =>
+        isPropertyAvailableForCustomer(p) &&
+        (p.listingType || p.rentLeaseType)?.toUpperCase() === 'LEASE',
+    );
 
     if (selectedType !== 'ALL') {
       list = list.filter(

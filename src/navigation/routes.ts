@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { AboutScreen } from '../screens/AboutScreen';
 import { BlogsScreen } from '../screens/BlogsScreen';
+import { TestimonialsScreen } from '../screens/TestimonialsScreen';
 import { ComingSoonScreen } from '../screens/ComingSoonScreen';
 import { ContactScreen } from '../screens/ContactScreen';
 import { NotificationScreen } from '../screens/NotificationScreen';
@@ -85,6 +86,12 @@ export const SCREENS: Record<RootScreenName, ScreenMeta> = {
     component: ContactScreen,
   },
   Blogs: { title: 'Blogs', web: '/Blogs', stage: 3, component: BlogsScreen },
+  Testimonials: {
+    title: 'Reviews & Testimonials',
+    web: '/reviews',
+    stage: 3,
+    component: TestimonialsScreen,
+  },
   Notifications: {
     title: 'Notifications',
     web: '/notifications',

@@ -790,12 +790,6 @@ export function PropertyFormModal({
                 </AppText>
               </Pressable>
             </View>
-            <TextField
-              label="Or enter custom city (if not listed)"
-              value={form.city}
-              onChangeText={v => setField('city', v)}
-              placeholder="City name"
-            />
             <View style={colStyle}>
               <View style={{ flex: 1 }}>
                 <TextField
@@ -810,7 +804,7 @@ export function PropertyFormModal({
               </View>
               <View style={{ flex: 1 }}>
                 <TextField
-                  label="Owner Duration (yrs)"
+                  label="Owner's Preferred Rental Duration (years)"
                   keyboardType="number-pad"
                   value={form.expectedOwnerDurationYears}
                   onChangeText={v =>
@@ -1125,18 +1119,13 @@ export function PropertyFormModal({
 
               <View style={styles.divider} />
               <AppText variant="caption" color={colors.muted}>
-                Agreements: PDF, DOC, DOCX (max 50 MB)
+                Agreement File (PDF, DOC, DOCX — max 50 MB)
               </AppText>
               <TextField
                 label="Agreement Title"
                 value={agreementTitleInput}
                 onChangeText={setAgreementTitleInput}
                 placeholder="e.g. Owner Authorization Agreement"
-              />
-              <Button
-                label="+ Attach Owner Agreement"
-                variant="outline"
-                onPress={() => void handlePickAgreement()}
               />
               {queuedAgreements.map((a, i) => (
                 <View key={`${a.title}-${i}`} style={styles.fileRow}>
