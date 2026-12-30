@@ -279,7 +279,7 @@ function DashboardHeader({
       styles.header,
       compact && styles.headerCompact,
       extraCompact && styles.headerExtraCompact,
-      { paddingTop: insets.top + (compact ? 4 : 6) },
+      { paddingTop: insets.top + (compact ? 8 : 14) },
     ]}>
       <View style={[
         styles.brandRow,
@@ -773,7 +773,7 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
     ...(canAccessAdminScreen(role, 'AdminAgreements')
       ? [{ label: 'Agreements', icon: 'fileText' as const, screen: 'AdminAgreements', navigateRoot: true }]
       : []),
-    { label: 'Settings', icon: 'settings' as const, screen: 'StaffProfileTab' },
+    { label: 'Settings', icon: 'settings' as const, screen: 'AdminSettings', navigateRoot: true },
   ];
 
   const quickActions: Array<{
@@ -836,20 +836,21 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
   };
 
   return (
-    <Screen
-      padded={false}
-      contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} tintColor={palette.blue} />}>
-      <View style={styles.page}>
-        <DashboardHeader
-          title={staff ? 'Staff' : 'Admin'}
-          unreadCount={unreadNotificationCount}
-          onNotifications={() => navigation.navigate('Notifications')}
-          onProfile={() => navigation.navigate(
-            staff ? 'PmsStaffTabs' : 'PmsAdminTabs',
-            { screen: staff ? 'StaffProfileTab' : 'AdminMoreTab' } as never,
-          )}
-        />
+    <View style={{ flex: 1, backgroundColor: palette.background }}>
+      <DashboardHeader
+        title={staff ? 'Staff' : 'Admin'}
+        unreadCount={unreadNotificationCount}
+        onNotifications={() => navigation.navigate('Notifications')}
+        onProfile={() => navigation.navigate(
+          staff ? 'PmsStaffTabs' : 'PmsAdminTabs',
+          { screen: staff ? 'StaffProfileTab' : 'AdminMoreTab' } as never,
+        )}
+      />
+      <Screen
+        padded={false}
+        contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} tintColor={palette.blue} />}>
+        <View style={styles.page}>
         <NetworkBanner />
         {loading ? (
           <AppText
@@ -1315,6 +1316,7 @@ function RoleDashboard({ staff = false }: { staff?: boolean }) {
         </View>
       </View>
     </Screen>
+    </View>
   );
 }
 

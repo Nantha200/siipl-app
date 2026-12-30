@@ -315,154 +315,49 @@ function AdminMoreTab() {
         <View style={styles.profileActionsRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={
-              showEditProfile ? 'Close edit profile' : 'Edit profile'
+            accessibilityLabel="Edit profile"
+            onPress={() =>
+              ((navigation.getParent() ?? navigation) as any).navigate(
+                'AdminSettings',
+                { section: 'profile' },
+              )
             }
-            onPress={() => setShowEditProfile(prev => !prev)}
-            style={[
-              styles.profileActionButton,
-              showEditProfile && styles.profileActionButtonActive,
-            ]}
+            style={styles.profileActionButton}
           >
-            <Icon
-              name="edit"
-              size={14}
-              color={showEditProfile ? '#FFFFFF' : pmsAdminColors.primary}
-            />
+            <Icon name="edit" size={14} color={pmsAdminColors.primary} />
             <AppText
               variant="caption"
-              color={showEditProfile ? '#FFFFFF' : pmsAdminColors.primary}
+              color={pmsAdminColors.primary}
               numberOfLines={1}
               style={styles.actionBtnText}
             >
-              {showEditProfile ? 'Close Edit' : 'Edit Profile'}
+              Edit Profile
             </AppText>
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={
-              showChangePassword ? 'Close security' : 'Change password'
+            accessibilityLabel="Change password"
+            onPress={() =>
+              ((navigation.getParent() ?? navigation) as any).navigate(
+                'AdminSettings',
+                { section: 'security' },
+              )
             }
-            onPress={() => setShowChangePassword(prev => !prev)}
-            style={[
-              styles.profileActionButton,
-              showChangePassword && styles.profileActionButtonActive,
-            ]}
+            style={styles.profileActionButton}
           >
-            <Icon
-              name="lock"
-              size={14}
-              color={showChangePassword ? '#FFFFFF' : pmsAdminColors.primary}
-            />
+            <Icon name="lock" size={14} color={pmsAdminColors.primary} />
             <AppText
               variant="caption"
-              color={showChangePassword ? '#FFFFFF' : pmsAdminColors.primary}
+              color={pmsAdminColors.primary}
               numberOfLines={1}
               style={styles.actionBtnText}
             >
-              {showChangePassword ? 'Close Security' : 'Change Password'}
+              Change Password
             </AppText>
           </Pressable>
         </View>
       </Card>
-
-      {/* Collapsible Edit Profile Form */}
-      {showEditProfile && (
-        <Card style={styles.accountCard}>
-          <SectionHeader
-            title="Edit Profile"
-            subtitle="Update your admin contact information"
-          />
-          {profileError ? (
-            <AppText color={colors.error}>{profileError}</AppText>
-          ) : null}
-          <TextField
-            label="Full name"
-            value={profileName}
-            onChangeText={setProfileName}
-          />
-          <TextField
-            label="Email"
-            value={profileEmail}
-            onChangeText={setProfileEmail}
-            keyboardType="email-address"
-          />
-          <TextField
-            label="Mobile number"
-            value={profilePhone}
-            onChangeText={setProfilePhone}
-            keyboardType="phone-pad"
-          />
-          <View style={styles.formButtonRow}>
-            <Button
-              label={savingProfile ? 'Saving…' : 'Save Changes'}
-              onPress={saveProfile}
-              loading={savingProfile}
-              disabled={savingProfile}
-              fullWidth={false}
-              style={{ flex: 1 }}
-            />
-            <Button
-              label="Cancel"
-              variant="outline"
-              onPress={() => setShowEditProfile(false)}
-              disabled={savingProfile}
-              fullWidth={false}
-              style={{ flex: 1 }}
-            />
-          </View>
-        </Card>
-      )}
-
-      {/* Collapsible Change Password Form */}
-      {showChangePassword && (
-        <Card style={styles.accountCard}>
-          <SectionHeader
-            title="Security"
-            subtitle="Update your account password"
-          />
-          <TextField
-            label="Current password"
-            value={currentPassword}
-            onChangeText={setCurrentPassword}
-            secureTextEntry
-          />
-          <TextField
-            label="New password"
-            value={newPassword}
-            onChangeText={setNewPassword}
-            secureTextEntry
-          />
-          <TextField
-            label="Confirm new password"
-            value={confirmPassword}
-            onChangeText={setConfirmPassword}
-            secureTextEntry
-          />
-          {passwordError ? (
-            <AppText color={colors.error}>{passwordError}</AppText>
-          ) : null}
-          <View style={styles.formButtonRow}>
-            <Button
-              label={savingPassword ? 'Updating…' : 'Update Password'}
-              onPress={savePassword}
-              loading={savingPassword}
-              disabled={savingPassword}
-              fullWidth={false}
-              style={{ flex: 1 }}
-            />
-            <Button
-              label="Cancel"
-              variant="outline"
-              onPress={() => setShowChangePassword(false)}
-              disabled={savingPassword}
-              fullWidth={false}
-              style={{ flex: 1 }}
-            />
-          </View>
-        </Card>
-      )}
 
       {/* Role-Filtered Navigation Groups */}
       {visibleNavGroups.map(group => (
@@ -511,7 +406,11 @@ function AdminMoreTab() {
             styles.menuGroupRow,
             pressed && { backgroundColor: '#F8FAFC' },
           ]}
-          onPress={() => setShowEditProfile(v => !v)}
+          onPress={() =>
+            ((navigation.getParent() ?? navigation) as any).navigate(
+              'AdminSettings',
+            )
+          }
           accessibilityRole="button"
           accessibilityLabel="Open Settings"
         >

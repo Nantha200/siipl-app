@@ -1,5 +1,7 @@
 import React from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppText, Icon } from '../components';
 import { DefaultTheme, LinkingOptions, NavigationContainer, Theme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { colors } from '../theme';
@@ -11,6 +13,51 @@ import { headerOptions } from './options';
 import { SCREENS } from './routes';
 import { TabNavigator } from './TabNavigator';
 import { PmsTabNavigator } from './PmsTabNavigator';
+
+function CurvedAdminHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={{
+        backgroundColor: '#17365D',
+        paddingTop: Math.max(insets.top, 28) + 10,
+        paddingBottom: 16,
+        paddingHorizontal: 16,
+        borderBottomLeftRadius: 24,
+        borderBottomRightRadius: 24,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+      }}>
+      <Pressable
+        onPress={onBack}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 4,
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          borderRadius: 999,
+          backgroundColor: 'rgba(255,255,255,0.16)',
+        }}>
+        <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+        <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+          Back
+        </AppText>
+      </Pressable>
+      <AppText
+        variant="h2"
+        color="#FFFFFF"
+        numberOfLines={1}
+        style={{ flex: 1, fontSize: 19, fontWeight: '800' }}>
+        {title}
+      </AppText>
+    </View>
+  );
+}
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -114,19 +161,36 @@ export function RootNavigator() {
           key={name}
           name={name}
           component={SCREENS[name].component}
-          options={({ route }) => {
-            const isNavyHeader = name === 'Enquiry' || name === 'MyVisits' || name === 'RentDetail';
+          options={({ route, navigation }) => {
+            const isAdminNavyHeader =
+              name.startsWith('Admin') || String(name) === 'VisitManagement';
+            const isNavyHeader =
+              name === 'Enquiry' ||
+              name === 'MyVisits' ||
+              name === 'RentDetail' ||
+              isAdminNavyHeader;
+            const resolvedTitle =
+              SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title;
             return {
-              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits' && name !== 'RentalSubmit',
-              title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
-              ...(isNavyHeader
+              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits' && name !== 'AdminProperties' && name !== 'AdminCustomerViewingTracker' && name !== 'AdminStaff' && name !== 'AdminVisits',
+              title: resolvedTitle,
+              ...(isAdminNavyHeader
                 ? {
-                  headerStyle: { backgroundColor: '#17365D' },
-                  headerTintColor: '#FFFFFF',
-                  headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' as const },
-                  headerShadowVisible: false,
+                  header: () => (
+                    <CurvedAdminHeader
+                      title={resolvedTitle}
+                      onBack={() => navigation.goBack()}
+                    />
+                  ),
                 }
-                : {}),
+                : isNavyHeader
+                  ? {
+                    headerStyle: { backgroundColor: '#17365D' },
+                    headerTintColor: '#FFFFFF',
+                    headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' as const },
+                    headerShadowVisible: false,
+                  }
+                  : {}),
             };
           }}
         />

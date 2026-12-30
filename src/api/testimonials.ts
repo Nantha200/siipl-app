@@ -103,3 +103,93 @@ export async function uploadTestimonialMedia(
   const res = await http.post(`/testimonials/${encodeURIComponent(String(id))}/media`, formData);
   return res?.data;
 }
+
+// ---- Admin & Compliance Endpoints ----
+export async function getAdminTestimonials(): Promise<TestimonialItem[]> {
+  const res = await http.get<any>('/testimonials/admin');
+  const data = res?.data;
+  const list: any[] = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.content)
+      ? data.content
+      : Array.isArray(data?.data)
+        ? data.data
+        : [];
+  return list.map(item => ({
+    ...item,
+    imageUrl: resolveTestimonialMediaUrl(item?.imageUrl),
+    videoUrl: resolveTestimonialMediaUrl(item?.videoUrl),
+  }));
+}
+
+export async function getAdminTestimonialById(id: number | string): Promise<TestimonialItem> {
+  const res = await http.get<any>(`/testimonials/admin/${encodeURIComponent(String(id))}`);
+  const item = res?.data?.data ?? res?.data;
+  return {
+    ...item,
+    imageUrl: resolveTestimonialMediaUrl(item?.imageUrl),
+    videoUrl: resolveTestimonialMediaUrl(item?.videoUrl),
+  };
+}
+
+export async function createAdminTestimonial(payload: Partial<TestimonialItem>): Promise<TestimonialItem> {
+  const res = await http.post<any>('/testimonials/admin', payload);
+  return res?.data?.data ?? res?.data;
+}
+
+export async function updateAdminTestimonial(
+  id: number | string,
+  payload: Partial<TestimonialItem>,
+): Promise<TestimonialItem> {
+  const res = await http.put<any>(`/testimonials/admin/${encodeURIComponent(String(id))}`, payload);
+  return res?.data?.data ?? res?.data;
+}
+
+export async function publishAdminTestimonial(id: number | string): Promise<unknown> {
+  const res = await http.patch(`/testimonials/admin/${encodeURIComponent(String(id))}/publish`);
+  return res?.data;
+}
+
+export async function unpublishAdminTestimonial(id: number | string): Promise<unknown> {
+  const res = await http.patch(`/testimonials/admin/${encodeURIComponent(String(id))}/unpublish`);
+  return res?.data;
+}
+
+export async function rejectAdminTestimonial(id: number | string, reason: string): Promise<unknown> {
+  const res = await http.patch(`/testimonials/admin/${encodeURIComponent(String(id))}/reject`, { reason });
+  return res?.data;
+}
+
+export async function toggleFeaturedAdminTestimonial(id: number | string): Promise<unknown> {
+  const res = await http.patch(`/testimonials/admin/${encodeURIComponent(String(id))}/featured`);
+  return res?.data;
+}
+
+export async function deleteAdminTestimonial(id: number | string): Promise<unknown> {
+  const res = await http.delete(`/testimonials/admin/${encodeURIComponent(String(id))}`);
+  return res?.data;
+}
+
+export async function uploadAdminTestimonialMedia(
+  id: number | string,
+  file: { uri: string; name: string; type: string },
+): Promise<unknown> {
+  const formData = new FormData();
+  formData.append('file', {
+    uri: file.uri,
+    name: file.name || 'media',
+    type: file.type,
+  } as any);
+  const res = await http.post(`/testimonials/admin/${encodeURIComponent(String(id))}/media`, formData);
+  return res?.data;
+}
+
+export async function deleteAdminTestimonialMedia(
+  id: number | string,
+  type: 'IMAGE' | 'VIDEO' = 'IMAGE',
+): Promise<unknown> {
+  const res = await http.delete(`/testimonials/admin/${encodeURIComponent(String(id))}/media`, {
+    params: { type },
+  });
+  return res?.data;
+}

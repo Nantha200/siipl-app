@@ -424,18 +424,6 @@ function AdminPropertyReviewTrackerContent() {
         />
       }
     >
-      <View style={styles.hero}>
-        <View style={styles.heroIcon}>
-          <Icon name="shield" size={22} color="#FFFFFF" />
-        </View>
-        <View style={styles.heroCopy}>
-          <AppText variant="h2" color={colors.text}>Property Review Tracker</AppText>
-          <AppText variant="caption" color={colors.muted}>
-            Review RENT and LEASE listings, photos, and publication status.
-          </AppText>
-        </View>
-      </View>
-
       <View style={styles.summaryRow}>
         <SummaryCard label="Awaiting review" value={queue.length} />
         {isAdmin ? <SummaryCard label="Ready to publish" value={publishQueue.length} /> : null}

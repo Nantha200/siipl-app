@@ -212,6 +212,7 @@ export type RootStackParamList = {
     | { propertyId?: Id; propertyType?: 'RENT' | 'LEASE' }
     | undefined;
   AdminStaff: undefined;
+  AdminSettings: { section?: 'profile' | 'security' } | undefined;
   AdminBlogs: undefined;
   AdminTestimonials: undefined;
 };

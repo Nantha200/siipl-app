@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -245,6 +247,21 @@ export function PropertyFormModal({
   const [queuedAgreements, setQueuedAgreements] = useState<QueuedAgreementFile[]>([]);
   const [agreementTitleInput, setAgreementTitleInput] = useState('');
   const [customAmenityInput, setCustomAmenityInput] = useState('');
+  const [propertyListedBy, setPropertyListedBy] = useState<'OWNER' | 'BROKER' | ''>('');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', e => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
   const [createdDraftId, setCreatedDraftId] = useState<Id | null>(null);
   const [saving, setSaving] = useState(false);
   const [savingProgress, setSavingProgress] = useState<string | null>(null);
@@ -513,7 +530,12 @@ export function PropertyFormModal({
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom + 24, 32) },
+            {
+              paddingBottom:
+                keyboardHeight > 0
+                  ? keyboardHeight + 48
+                  : Math.max(insets.bottom + 24, 32),
+            },
           ]}
           keyboardShouldPersistTaps="handled">
           {error ? (
@@ -538,33 +560,55 @@ export function PropertyFormModal({
               onChangeText={v => setField('providerName', v)}
               placeholder="Full name"
             />
-            <TextField
-              label="Phone Number"
-              required
-              maxLength={20}
-              keyboardType="phone-pad"
-              value={form.providerPhone}
-              onChangeText={v => setField('providerPhone', v)}
-              placeholder="10-digit mobile (6-9xxxxxxxxx)"
-            />
-            <TextField
-              label="Alternate Mobile (optional)"
-              maxLength={20}
-              keyboardType="phone-pad"
-              value={form.providerAlternateMobile}
-              onChangeText={v => setField('providerAlternateMobile', v)}
-              placeholder="10-digit mobile"
-            />
-            <TextField
-              label="Email"
-              required
-              maxLength={150}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              value={form.providerEmail}
-              onChangeText={v => setField('providerEmail', v)}
-              placeholder="owner@example.com"
-            />
+            <View>
+              <TextField
+                label="Phone Number"
+                required
+                maxLength={10}
+                keyboardType="phone-pad"
+                value={form.providerPhone}
+                onChangeText={v => setField('providerPhone', v.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-digit mobile number"
+              />
+              {form.providerPhone.length > 0 && form.providerPhone.length !== 10 ? (
+                <AppText variant="caption" color={colors.error} style={{ marginTop: 2 }}>
+                  Enter a valid 10-digit phone number.
+                </AppText>
+              ) : null}
+            </View>
+            <View>
+              <TextField
+                label="Alternate Mobile (optional)"
+                maxLength={10}
+                keyboardType="phone-pad"
+                value={form.providerAlternateMobile}
+                onChangeText={v => setField('providerAlternateMobile', v.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-digit mobile"
+              />
+              {form.providerAlternateMobile.length > 0 && form.providerAlternateMobile.length !== 10 ? (
+                <AppText variant="caption" color={colors.error} style={{ marginTop: 2 }}>
+                  Enter a valid 10-digit alternate phone number.
+                </AppText>
+              ) : null}
+            </View>
+            <View>
+              <TextField
+                label="Email"
+                required
+                maxLength={150}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={form.providerEmail}
+                onChangeText={v => setField('providerEmail', v)}
+                placeholder="owner@example.com"
+              />
+              {form.providerEmail.trim().length > 0 &&
+              !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.providerEmail.trim()) ? (
+                <AppText variant="caption" color={colors.error} style={{ marginTop: 2 }}>
+                  Enter a valid email address.
+                </AppText>
+              ) : null}
+            </View>
             <View style={styles.fieldBlock}>
               <AppText variant="label" color={colors.ink} style={styles.fieldLabel}>
                 Looking For <AppText color={colors.error}>*</AppText>
@@ -602,6 +646,17 @@ export function PropertyFormModal({
           <View style={styles.sectionCard}>
             <AppText variant="h3" color={pmsAdminColors.primary} style={styles.sectionTitle}>
               B. Property Details
+            </AppText>
+
+            <SelectChips
+              label="Property listed by"
+              required
+              value={propertyListedBy}
+              options={['OWNER', 'BROKER']}
+              onSelect={v => setPropertyListedBy(v as 'OWNER' | 'BROKER')}
+            />
+            <AppText variant="caption" color={colors.muted} style={{ marginTop: -8, marginBottom: 4 }}>
+              Select whether this property is listed directly by the owner or through a broker.
             </AppText>
 
             <SelectChips
@@ -845,43 +900,51 @@ export function PropertyFormModal({
                 }));
               }}
             />
-            <TextField
-              label="Google Maps URL (auto-fills Lat/Lng)"
-              autoCapitalize="none"
-              value={form.mapUrl}
-              onChangeText={v => {
-                setField('mapUrl', v);
-                const coords = extractCoordsFromGoogleMapsUrl(v);
-                if (coords) {
-                  setForm(prev => ({
-                    ...prev,
-                    mapUrl: v,
-                    latitude: coords.latitude,
-                    longitude: coords.longitude,
-                  }));
-                }
-              }}
-              placeholder="https://maps.google.com/..."
-            />
-            <View style={colStyle}>
-              <View style={{ flex: 1 }}>
-                <TextField
-                  label="Latitude (-90 to 90)"
-                  keyboardType="numbers-and-punctuation"
-                  value={form.latitude}
-                  onChangeText={v => setField('latitude', v)}
-                  placeholder="12.9716"
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <TextField
-                  label="Longitude (-180 to 180)"
-                  keyboardType="numbers-and-punctuation"
-                  value={form.longitude}
-                  onChangeText={v => setField('longitude', v)}
-                  placeholder="77.5946"
-                />
-              </View>
+            <View style={{ gap: 6 }}>
+              <TextField
+                label="Google Maps URL"
+                autoCapitalize="none"
+                value={form.mapUrl}
+                onChangeText={v => {
+                  setField('mapUrl', v);
+                  const coords = extractCoordsFromGoogleMapsUrl(v);
+                  if (coords) {
+                    setForm(prev => ({
+                      ...prev,
+                      mapUrl: v,
+                      latitude: coords.latitude,
+                      longitude: coords.longitude,
+                    }));
+                  }
+                }}
+                placeholder="https://maps.google.com/..."
+              />
+              {form.mapUrl.trim() ? (
+                <Pressable
+                  onPress={() => {
+                    const url = form.mapUrl.trim();
+                    Linking.openURL(url).catch(() => {});
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    alignSelf: 'flex-start',
+                    gap: 6,
+                    backgroundColor: '#EEF2FF',
+                    borderWidth: 1,
+                    borderColor: '#C7D2FE',
+                    borderRadius: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open in Map">
+                  <Icon name="compass" size={14} color="#17365D" />
+                  <AppText variant="caption" color="#17365D" style={{ fontWeight: '700' }}>
+                    Open in Map
+                  </AppText>
+                </Pressable>
+              ) : null}
             </View>
 
             {/* Preferences & Financials */}
@@ -922,18 +985,6 @@ export function PropertyFormModal({
             ) : null}
 
             <View style={colStyle}>
-              {form.lookingFor === 'RENT' ? (
-                <View style={{ flex: 1 }}>
-                  <TextField
-                    label="Monthly Rent (₹)"
-                    required
-                    keyboardType="decimal-pad"
-                    value={form.monthlyRent}
-                    onChangeText={v => setField('monthlyRent', v)}
-                    placeholder="e.g. 25000"
-                  />
-                </View>
-              ) : null}
               <View style={{ flex: 1 }}>
                 <TextField
                   label={form.lookingFor === 'LEASE' ? 'Lease / Deposit Amount (₹)' : 'Deposit Amount (₹)'}
@@ -984,7 +1035,7 @@ export function PropertyFormModal({
                   );
                 })}
               </View>
-              <View style={colStyle}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
                 <View style={{ flex: 1 }}>
                   <TextField
                     label="Add Custom Amenity"
@@ -993,20 +1044,34 @@ export function PropertyFormModal({
                     placeholder="e.g. EV Charging"
                   />
                 </View>
-                <Button
-                  label="+ Add"
-                  variant="outline"
-                  fullWidth={false}
+                <Pressable
                   onPress={() => {
                     const trimmed = customAmenityInput.trim();
                     if (!trimmed) return;
-                    if (!selectedAmenities.some(a => a.toLowerCase() === trimmed.toLowerCase())) {
-                      setField('amenities', [...selectedAmenities, trimmed].join(', '));
+                    const currentList = form.amenities
+                      .split(',')
+                      .map(s => s.trim())
+                      .filter(Boolean);
+                    if (!currentList.some(a => a.toLowerCase() === trimmed.toLowerCase())) {
+                      setField('amenities', [...currentList, trimmed].join(', '));
                     }
                     setCustomAmenityInput('');
                   }}
-                  style={{ alignSelf: 'flex-end', marginBottom: 4 }}
-                />
+                  style={{
+                    height: 46,
+                    paddingHorizontal: 16,
+                    borderRadius: 10,
+                    backgroundColor: '#17365D',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 4,
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add custom amenity">
+                  <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700' }}>
+                    + Add
+                  </AppText>
+                </Pressable>
               </View>
               <TextField
                 label="Amenities Text (comma-separated)"
@@ -1126,6 +1191,11 @@ export function PropertyFormModal({
                 value={agreementTitleInput}
                 onChangeText={setAgreementTitleInput}
                 placeholder="e.g. Owner Authorization Agreement"
+              />
+              <Button
+                label="Choose Agreement File"
+                variant="outline"
+                onPress={() => void handlePickAgreement()}
               />
               {queuedAgreements.map((a, i) => (
                 <View key={`${a.title}-${i}`} style={styles.fileRow}>

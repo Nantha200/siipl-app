@@ -1,20 +1,26 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  FlatList,
   Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  useWindowDimensions,
+  TextInput,
   View,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../components/AppText';
 import { Icon } from '../components/Icon';
 import { RoleGuard } from '../components/RoleGuard';
+import { sessionStore } from '../api/auth';
+import { normalizeUserRole } from '../utils/pmsAccess';
 import {
   acknowledgeCustomerActivity,
+  getCustomerActivityCustomerCount,
   getCustomerActivityEvents,
   getCustomerActivityPage,
   getCustomerActivityUnacknowledgedCount,
@@ -22,201 +28,174 @@ import {
   type CustomerActivityEvent,
   type CustomerActivityTab,
 } from '../api/customerActivity';
-import { toApiError } from '../api/errors';
-import { pmsAdminColors } from '../theme/pmsAdminColors';
-import type { Id } from '../types/api';
 
-const ACTIVITY_TABS: { id: CustomerActivityTab; label: string }[] = [
-  { id: 'PROPERTY_VIEWING', label: 'Property Viewing' },
-  { id: 'SEARCH', label: 'Search Activity' },
-  { id: 'VISIT_MODAL', label: 'Visit Modal' },
+type QuickFilter = 'ALL' | 'LIVE' | 'UNACKNOWLEDGED' | 'ACKNOWLEDGED';
+
+const TABS: { key: CustomerActivityTab; label: string; subtitle: string }[] = [
+  {
+    key: 'PROPERTY_VIEWING',
+    label: 'Property Viewing',
+    subtitle: 'Customer property viewing sessions',
+  },
+  {
+    key: 'SEARCH',
+    label: 'Search Activity',
+    subtitle: 'Customer searches and filter changes',
+  },
+  {
+    key: 'VISIT_MODAL',
+    label: 'Visit Modal',
+    subtitle: 'Customer visit booking interactions',
+  },
 ];
 
-function text(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean')
-    return String(value);
-  if (Array.isArray(value)) return value.map(text).filter(Boolean).join(', ');
-  return JSON.stringify(value);
+const QUICK_FILTERS: { key: QuickFilter; label: string }[] = [
+  { key: 'ALL', label: 'All' },
+  { key: 'LIVE', label: 'Live Only' },
+  { key: 'UNACKNOWLEDGED', label: 'Unacknowledged' },
+  { key: 'ACKNOWLEDGED', label: 'Acknowledged' },
+];
+
+const MAROON = '#7A1B2E';
+const EMERALD = '#10B981';
+const AMBER = '#F59E0B';
+const PAGE_SIZE = 20;
+
+function extractRecords(page: any): CustomerActivity[] {
+  if (Array.isArray(page)) return page;
+  if (Array.isArray(page?.records)) return page.records;
+  if (Array.isArray(page?.content)) return page.content;
+  if (Array.isArray(page?.items)) return page.items;
+  if (Array.isArray(page?.data)) return page.data;
+  return [];
 }
 
-function isTrue(value: unknown): boolean {
-  return value === true || String(value).trim().toLowerCase() === 'true';
+function extractNumber(value: any, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const num = Number(
+    value?.count ??
+      value?.unacknowledgedCount ??
+      value?.customerCount ??
+      value?.distinctCustomerCount ??
+      value?.total ??
+      value?.totalElements ??
+      value?.data,
+  );
+  return Number.isFinite(num) ? num : fallback;
 }
 
-function isAcknowledged(activity: CustomerActivity): boolean {
-  return isTrue(activity.acknowledged) || Boolean(activity.acknowledgedAt);
+function extractEvents(res: any): CustomerActivityEvent[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.events)) return res.events;
+  if (Array.isArray(res?.content)) return res.content;
+  if (Array.isArray(res?.data)) return res.data;
+  return [];
 }
 
-function formatDate(value: unknown): string {
-  const date = new Date(String(value ?? ''));
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+function isAck(item: CustomerActivity): boolean {
+  return item.acknowledged === true || String(item.acknowledged).toLowerCase() === 'true' || Boolean(item.acknowledgedAt);
 }
 
-function getActivityLocation(activity: CustomerActivity): string {
-  const direct = [
-    activity.area,
-    activity.city,
-    activity.location,
-    activity.searchLocation,
-  ]
-    .map(text)
-    .filter(Boolean);
-  if (direct.length) return [...new Set(direct)].join(', ');
-  const filters = parseSearchFilters(activity.filtersJson).values;
-  const locationKeys = new Set(['location', 'city', 'area', 'keyword']);
-  return Object.entries(filters)
-    .filter(([key]) => locationKeys.has(key.toLowerCase()))
-    .map(([, value]) => text(value))
-    .filter(Boolean)
-    .join(', ');
+function isLive(item: CustomerActivity): boolean {
+  return item.live === true || String(item.live).toLowerCase() === 'true';
 }
 
-function parseSearchFilters(raw: unknown): {
-  values: Record<string, unknown>;
-  error?: string;
-} {
-  if (typeof raw !== 'string' || !raw.trim()) return { values: {} };
+function formatDateTime(val: unknown): string {
+  if (!val) return '—';
+  const d = new Date(String(val));
+  return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString();
+}
+
+function formatRelative(val: unknown): string {
+  if (!val) return '—';
+  const d = new Date(String(val));
+  if (Number.isNaN(d.getTime())) return '—';
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+function parseFilters(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw !== 'string') return {};
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { values: {}, error: 'Search criteria are not a JSON object.' };
-    }
-    return { values: parsed as Record<string, unknown> };
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
-    return { values: {}, error: 'Search criteria could not be read.' };
+    return {};
   }
 }
 
-function activityTitle(
-  activity: CustomerActivity,
-  tab: CustomerActivityTab,
-): string {
-  if (tab === 'PROPERTY_VIEWING')
-    return activity.propertyTitle || 'Property viewed';
-  if (tab === 'VISIT_MODAL')
-    return activity.propertyTitle || 'Visit request opened';
-  return getActivityLocation(activity) || 'Customer search';
+function getInitials(name?: string): string {
+  const parts = String(name || 'Customer').trim().split(/\s+/);
+  return ((parts[0]?.[0] || 'C') + (parts[1]?.[0] || '')).toUpperCase();
 }
 
-function activitySubtitle(
-  activity: CustomerActivity,
-  tab: CustomerActivityTab,
-): string {
-  if (tab === 'PROPERTY_VIEWING') {
-    return [
-      activity.propertyType,
-      activity.propertyId ? `Property #${activity.propertyId}` : undefined,
-      getActivityLocation(activity),
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  }
-  if (tab === 'VISIT_MODAL') {
-    const booking = activity.bookingId
-      ? `Booking #${activity.bookingId}`
-      : 'Not booked';
-    return [
-      booking,
-      activity.selectedVisitDate,
-      activity.selectedTimeSlot,
-      getActivityLocation(activity),
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  }
-  return getActivityLocation(activity) || 'Search criteria recorded';
+function humanizeEventType(val?: string): string {
+  return String(val || 'EVENT').replace(/_/g, ' ');
 }
 
-function getLastActivityTime(
-  activity: CustomerActivity,
-  tab: CustomerActivityTab,
-): unknown {
-  if (tab === 'SEARCH') {
-    return activity.lastHeartbeatAt ?? activity.lastActivityAt;
-  }
-  return (
-    activity.lastActivityAt ?? activity.lastViewedAt ?? activity.lastHeartbeatAt
-  );
-}
+function AdminCustomerViewingTracker() {
+  const nav = useNavigation();
+  const insets = useSafeAreaInsets();
+  const userRole = normalizeUserRole(sessionStore.getUser());
+  const canAcknowledge =
+    userRole === 'ADMIN' || userRole === 'PMS_ADMIN' || userRole === 'STAFF';
 
-function StatCard({
-  label,
-  value,
-  width,
-}: {
-  label: string;
-  value: number;
-  width: number | `${number}%`;
-}) {
-  return (
-    <View style={[styles.statCard, { width }]}>
-      <AppText style={styles.statValue}>{value}</AppText>
-      <AppText style={styles.statLabel} numberOfLines={1}>
-        {label}
-      </AppText>
-    </View>
-  );
-}
-
-export function AdminCustomerViewingTrackerScreen() {
-  return (
-    <RoleGuard screenName="AdminCustomerViewingTracker">
-      <AdminCustomerViewingTrackerContent />
-    </RoleGuard>
-  );
-}
-
-function AdminCustomerViewingTrackerContent() {
-  const { width: screenWidth } = useWindowDimensions();
-  const isMobile = screenWidth < 600;
-  const [activeTab, setActiveTab] =
-    useState<CustomerActivityTab>('PROPERTY_VIEWING');
+  const [activeTab, setActiveTab] = useState<CustomerActivityTab>('PROPERTY_VIEWING');
   const [activities, setActivities] = useState<CustomerActivity[]>([]);
-  const [totalActivities, setTotalActivities] = useState(0);
+  const [totalElements, setTotalElements] = useState(0);
   const [unacknowledgedCount, setUnacknowledgedCount] = useState(0);
+  const [uniqueCustomerCount, setUniqueCustomerCount] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [detailActionError, setDetailActionError] = useState<string | null>(
-    null,
-  );
-  const [selectedActivity, setSelectedActivity] =
-    useState<CustomerActivity | null>(null);
-  const [events, setEvents] = useState<CustomerActivityEvent[]>([]);
-  const [eventLoading, setEventLoading] = useState(false);
-  const [eventError, setEventError] = useState<string | null>(null);
-  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
-  const requestId = useRef(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('ALL');
 
-  const loadActivity = useCallback(
-    async (tab: CustomerActivityTab, quiet = false) => {
-      const currentRequest = ++requestId.current;
-      if (!quiet) {
-        setLoading(true);
-        setRefreshing(true);
-        setLoadError(null);
-      }
+  const [selectedActivity, setSelectedActivity] = useState<CustomerActivity | null>(null);
+  const [events, setEvents] = useState<CustomerActivityEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | number | null>(null);
+
+  const requestSeq = useRef(0);
+
+  const fetchTabData = useCallback(
+    async (tab: CustomerActivityTab, pageNum = 0, mode: 'initial' | 'refresh' | 'append' = 'initial') => {
+      const seq = ++requestSeq.current;
+      if (mode === 'initial') setLoading(true);
+      else if (mode === 'refresh') setRefreshing(true);
+      else setLoadingMore(true);
+
       try {
-        const [page, count] = await Promise.all([
-          getCustomerActivityPage(tab, 0, 20),
+        const [pageRes, unackRes, custCountRes] = await Promise.all([
+          getCustomerActivityPage(tab, { page: pageNum, size: PAGE_SIZE }),
           getCustomerActivityUnacknowledgedCount(tab),
+          tab === 'SEARCH' || tab === 'VISIT_MODAL'
+            ? getCustomerActivityCustomerCount(tab)
+            : Promise.resolve(null),
         ]);
-        if (currentRequest !== requestId.current) return;
-        setActivities(page.records);
-        setTotalActivities(page.totalElements);
-        setUnacknowledgedCount(count);
-        setLoadError(null);
-      } catch (error) {
-        if (currentRequest === requestId.current) {
-          setLoadError(toApiError(error).message);
-        }
+        if (seq !== requestSeq.current) return;
+
+        const records = extractRecords(pageRes);
+        setActivities(prev => (mode === 'append' ? [...prev, ...records] : records));
+        setTotalElements(extractNumber(pageRes?.totalElements ?? pageRes?.total, records.length));
+        setUnacknowledgedCount(extractNumber(unackRes, 0));
+        setUniqueCustomerCount(
+          custCountRes !== null ? extractNumber(custCountRes, 0) : null,
+        );
+        setPage(pageNum);
       } finally {
-        if (currentRequest === requestId.current && !quiet) {
+        if (seq === requestSeq.current) {
           setLoading(false);
           setRefreshing(false);
+          setLoadingMore(false);
         }
       }
     },
@@ -225,860 +204,887 @@ function AdminCustomerViewingTrackerContent() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadActivity(activeTab);
-      const interval = setInterval(() => {
-        void loadActivity(activeTab, true);
-      }, 10_000);
-      return () => {
-        clearInterval(interval);
-        requestId.current += 1;
-      };
-    }, [activeTab, loadActivity]),
+      void fetchTabData(activeTab, 0, 'initial');
+    }, [activeTab, fetchTabData]),
   );
 
-  const stats = useMemo(() => {
-    const uniqueCustomers = new Set(
+  useEffect(() => {
+    setSearchQuery('');
+    setQuickFilter('ALL');
+  }, [activeTab]);
+
+  const liveCount = useMemo(
+    () => activities.filter(isLive).length,
+    [activities],
+  );
+
+  const computedUniqueCustomers = useMemo(() => {
+    if (uniqueCustomerCount !== null) return uniqueCustomerCount;
+    return new Set(
       activities
-        .map(activity => activity.customerId)
-        .filter(
-          (id): id is Id =>
-            id !== undefined && id !== null && String(id).trim() !== '',
-        )
+        .map(a => a.customerId ?? a.customerEmail ?? a.customerPhone)
+        .filter(Boolean)
         .map(String),
     ).size;
-    const liveCount = activities.filter(activity =>
-      isTrue(activity.live),
-    ).length;
-    return {
-      uniqueCustomers,
-      liveCount,
-      inactiveCount: Math.max(0, activities.length - liveCount),
-    };
-  }, [activities]);
+  }, [activities, uniqueCustomerCount]);
 
-  const selectTab = (tab: CustomerActivityTab) => {
-    setActiveTab(tab);
-    setSelectedActivity(null);
-    setEvents([]);
-    setActionError(null);
-  };
+  const filteredActivities = useMemo(() => {
+    let list = activities;
+    if (quickFilter === 'LIVE') list = list.filter(isLive);
+    else if (quickFilter === 'UNACKNOWLEDGED') list = list.filter(a => !isAck(a));
+    else if (quickFilter === 'ACKNOWLEDGED') list = list.filter(isAck);
 
-  const openActivity = async (activity: CustomerActivity) => {
-    setSelectedActivity(activity);
-    setEvents([]);
-    setEventError(null);
-    setDetailActionError(null);
-    if (activeTab === 'PROPERTY_VIEWING') return;
-    setEventLoading(true);
-    try {
-      setEvents(await getCustomerActivityEvents(activity.id));
-    } catch (error) {
-      setEventError(toApiError(error).message);
-    } finally {
-      setEventLoading(false);
-    }
-  };
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(a => {
+      const hay = [
+        a.customerName,
+        a.customerEmail,
+        a.customerPhone,
+        a.propertyId,
+        a.propertyTitle,
+        a.city,
+        a.area,
+        a.location,
+        a.searchLocation,
+        a.filtersJson,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [activities, quickFilter, searchQuery]);
 
-  const acknowledge = async (activity: CustomerActivity) => {
-    const key = String(activity.id);
-    setAcknowledgingId(key);
-    setActionError(null);
-    setDetailActionError(null);
-    try {
-      await acknowledgeCustomerActivity(activeTab, activity.id);
-      setSelectedActivity(null);
-      await loadActivity(activeTab);
-    } catch (error) {
-      const message = toApiError(error).message;
-      setActionError(message);
-      setDetailActionError(message);
-    } finally {
-      setAcknowledgingId(null);
-    }
-  };
-
-  const closeDetails = () => {
-    setSelectedActivity(null);
-    setEventError(null);
-    setDetailActionError(null);
-  };
-
-  const propertyStatsOnFirstPageNote =
-    'Unique, live and inactive customer counts are based on the first 20 records.';
-
-  return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[
-        styles.content,
-        isMobile && styles.contentMobile,
-      ]}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => void loadActivity(activeTab)}
-          colors={[pmsAdminColors.primary]}
-          tintColor={pmsAdminColors.primary}
-        />
+  const openDetailModal = useCallback(
+    async (activity: CustomerActivity) => {
+      setSelectedActivity(activity);
+      setEvents([]);
+      if (activeTab === 'SEARCH' || activeTab === 'VISIT_MODAL') {
+        setEventsLoading(true);
+        try {
+          const res = await getCustomerActivityEvents(activity.id);
+          setEvents(extractEvents(res));
+        } finally {
+          setEventsLoading(false);
+        }
       }
-    >
-      <View style={[styles.header, isMobile && styles.headerMobile]}>
-        <View style={styles.headerIcon}>
-          <Icon name="eye" size={21} color={pmsAdminColors.primary} />
-        </View>
-        <View style={styles.headerText}>
-          <AppText variant="h2" color="#0F172A" style={styles.title}>
-            Customer Viewing Tracker
-          </AppText>
-          <AppText variant="caption" color="#64748B">
-            Review customer sessions and acknowledge activity.
-          </AppText>
-        </View>
-        <Pressable
-          style={({ pressed }) => [
-            styles.refreshButton,
-            pressed && styles.pressed,
-          ]}
-          onPress={() => void loadActivity(activeTab)}
-          accessibilityRole="button"
-          accessibilityLabel="Refresh customer activity"
-        >
-          <Icon name="refresh" size={16} color="#475569" />
-        </Pressable>
-      </View>
+    },
+    [activeTab],
+  );
 
-      <View style={[styles.filterSection, isMobile && styles.filterSectionMobile]}>
-        {isMobile ? (
-          <View style={styles.filterHeaderMobile}>
-            <AppText style={styles.filterTitle}>Activity filter</AppText>
-            <View style={styles.filterSummary}>
-              <View style={styles.newBadge}>
-                <Icon name="bell" size={12} color="#DC2626" />
-                <AppText style={styles.newBadgeText}>
-                  {unacknowledgedCount} New
-                </AppText>
-              </View>
-              <AppText style={styles.recordCount}>
-                {activities.length} records loaded
+  const handleAcknowledge = useCallback(
+    async (activity: CustomerActivity) => {
+      if (!canAcknowledge || isAck(activity)) return;
+      setAcknowledgingId(activity.id);
+      try {
+        await acknowledgeCustomerActivity(activity.id, activeTab);
+        const ackAt = new Date().toISOString();
+        setActivities(prev =>
+          prev.map(item =>
+            String(item.id) === String(activity.id)
+              ? { ...item, acknowledged: true, acknowledgedAt: ackAt }
+              : item,
+          ),
+        );
+        setSelectedActivity(prev =>
+          prev && String(prev.id) === String(activity.id)
+            ? { ...prev, acknowledged: true, acknowledgedAt: ackAt }
+            : prev,
+        );
+        setUnacknowledgedCount(prev => Math.max(0, prev - 1));
+      } catch (err) {
+        Alert.alert(
+          'Acknowledge failed',
+          err instanceof Error ? err.message : 'Could not acknowledge activity.',
+        );
+      } finally {
+        setAcknowledgingId(null);
+      }
+    },
+    [activeTab, canAcknowledge],
+  );
+
+  const currentTabMeta = TABS.find(t => t.key === activeTab) || TABS[0];
+
+  const renderCard = ({ item }: { item: CustomerActivity }) => {
+    const live = isLive(item);
+    const ack = isAck(item);
+    const customerName = String(item.customerName || item.fullName || 'Guest Customer');
+    const filters = parseFilters(item.filtersJson);
+    const lastTs = item.lastActivityAt || item.lastHeartbeatAt || item.updatedAt || item.createdAt || item.startedAt;
+
+    return (
+      <Pressable
+        onPress={() => void openDetailModal(item)}
+        style={styles.card}
+        accessibilityRole="button">
+        {/* Top Row: Avatar + Name/Contact + Status Pills */}
+        <View style={styles.cardTopRow}>
+          <View style={styles.avatar}>
+            <AppText variant="caption" color={MAROON} style={styles.avatarText}>
+              {getInitials(customerName)}
+            </AppText>
+          </View>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <AppText variant="label" color="#0F172A" style={styles.customerName} numberOfLines={1}>
+              {customerName}
+            </AppText>
+            <AppText variant="caption" color="#64748B" numberOfLines={1}>
+              {[item.customerPhone, item.customerEmail].filter(Boolean).join(' · ') || 'No contact info'}
+            </AppText>
+          </View>
+          <View style={styles.pillCol}>
+            <View style={[styles.statusPill, live ? styles.livePill : styles.inactivePill]}>
+              <View style={[styles.statusDot, { backgroundColor: live ? EMERALD : '#94A3B8' }]} />
+              <AppText variant="caption" style={{ fontSize: 10, fontWeight: '800', color: live ? '#047857' : '#475569' }}>
+                {live ? 'LIVE' : 'INACTIVE'}
+              </AppText>
+            </View>
+            <View style={[styles.statusPill, ack ? styles.ackPill : styles.unackPill]}>
+              <Icon name={ack ? 'checkCircle' : 'clock'} size={10} color={ack ? '#047857' : '#B45309'} />
+              <AppText variant="caption" style={{ fontSize: 10, fontWeight: '700', color: ack ? '#047857' : '#B45309' }}>
+                {ack ? 'Acknowledged' : 'Pending'}
               </AppText>
             </View>
           </View>
-        ) : null}
-        <View
-          style={[
-            styles.tabs,
-            isMobile && styles.tabsMobile,
-            !isMobile && styles.tabsDesktop,
-          ]}
-        >
-          {ACTIVITY_TABS.map(tab => (
+        </View>
+
+        {/* Tab-Specific Summary Box */}
+        <View style={styles.summaryBox}>
+          {activeTab === 'PROPERTY_VIEWING' ? (
+            <>
+              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }} numberOfLines={1}>
+                {item.propertyTitle || `Property #${item.propertyId ?? '—'}`}
+                {item.propertyType ? ` · ${String(item.propertyType).toUpperCase()}` : ''}
+              </AppText>
+              <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                {[item.propertyId ? `ID #${item.propertyId}` : '', item.area || item.city || item.location || '']
+                  .filter(Boolean)
+                  .join(' · ') || 'Viewing session'}
+              </AppText>
+            </>
+          ) : activeTab === 'SEARCH' ? (
+            <>
+              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }} numberOfLines={1}>
+                {String(
+                  item.searchLocation ||
+                    item.city ||
+                    filters.city ||
+                    filters.location ||
+                    filters.keyword ||
+                    'Property search',
+                )}
+              </AppText>
+              <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                {[
+                  filters.propertyType || item.propertyType,
+                  filters.bedroomType || filters.bedrooms,
+                  item.resultCount !== undefined ? `${item.resultCount} results` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Filter criteria applied'}
+              </AppText>
+            </>
+          ) : (
+            <>
+              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }} numberOfLines={1}>
+                {item.propertyTitle || (item.propertyId ? `Property #${item.propertyId}` : 'Visit booking modal')}
+              </AppText>
+              <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                {[
+                  item.bookingId ? `Booking #${item.bookingId}` : 'Not booked',
+                  item.selectedVisitDate || item.preferredVisitDate || '',
+                  item.selectedTimeSlot || item.preferredTime || '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </AppText>
+            </>
+          )}
+        </View>
+
+        {/* Footer */}
+        <View style={styles.cardFooter}>
+          <AppText variant="caption" color="#64748B" style={{ fontSize: 11.5 }}>
+            Active {formatRelative(lastTs)}
+          </AppText>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Pressable
-              key={tab.id}
-              onPress={() => selectTab(tab.id)}
-              style={[
-                styles.tab,
-                isMobile && styles.tabMobile,
-                activeTab === tab.id && styles.tabActive,
-              ]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === tab.id }}
-            >
-              <Icon
-                name={
-                  tab.id === 'PROPERTY_VIEWING'
-                    ? 'eye'
-                    : tab.id === 'SEARCH'
-                    ? 'search'
-                    : 'calendar'
-                }
-                size={15}
-                color={activeTab === tab.id ? '#FFFFFF' : pmsAdminColors.primary}
-              />
+              onPress={() => void openDetailModal(item)}
+              style={styles.detailBtn}>
+              <AppText variant="caption" color="#334155" style={{ fontWeight: '700', fontSize: 12 }}>
+                View Details
+              </AppText>
+            </Pressable>
+            {canAcknowledge && !ack ? (
+              <Pressable
+                disabled={acknowledgingId === item.id}
+                onPress={() => void handleAcknowledge(item)}
+                style={[styles.ackBtn, acknowledgingId === item.id && { opacity: 0.6 }]}>
+                <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 12 }}>
+                  {acknowledgingId === item.id ? 'Saving…' : 'Acknowledge'}
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View style={styles.screen}>
+      {/* Unified Curved Navy Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: '#17365D',
+            paddingTop: Math.max(insets.top, 28) + 10,
+            paddingBottom: 16,
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+            borderBottomWidth: 0,
+          },
+        ]}>
+        <Pressable
+          onPress={() => nav.goBack()}
+          hitSlop={8}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 4,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 999,
+            backgroundColor: 'rgba(255,255,255,0.16)',
+            marginRight: 10,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back">
+          <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+          <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+            Back
+          </AppText>
+        </Pressable>
+        <View style={{ flex: 1, marginRight: 10 }}>
+          <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle} numberOfLines={1}>
+            Customer Viewing Tracker
+          </AppText>
+          <AppText variant="caption" color="#CBD5E1" numberOfLines={1}>
+            Monitor live property views &amp; searches
+          </AppText>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {unacknowledgedCount > 0 ? (
+            <View style={styles.alertBadge}>
+              <AppText variant="caption" color="#B45309" style={{ fontWeight: '800', fontSize: 11 }}>
+                {unacknowledgedCount} pending
+              </AppText>
+            </View>
+          ) : null}
+          <Pressable
+            onPress={() => void fetchTabData(activeTab, 0, 'refresh')}
+            style={styles.refreshBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh activity tracker">
+            {refreshing ? (
+              <ActivityIndicator size="small" color={MAROON} />
+            ) : (
+              <Icon name="refresh" size={16} color={MAROON} />
+            )}
+          </Pressable>
+        </View>
+      </View>
+
+      {/* 3-Tab Switcher */}
+      <View style={styles.tabRow}>
+        {TABS.map(tab => {
+          const active = activeTab === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setActiveTab(tab.key)}
+              style={[styles.tabBtn, active && styles.tabBtnActive]}>
               <AppText
-                style={[
-                  styles.tabText,
-                  activeTab === tab.id && styles.tabTextActive,
-                ]}
-                numberOfLines={1}
-              >
+                variant="caption"
+                color={active ? '#FFFFFF' : '#475569'}
+                style={{ fontWeight: '700', fontSize: 11.5 }}
+                numberOfLines={1}>
                 {tab.label}
               </AppText>
             </Pressable>
-          ))}
+          );
+        })}
+      </View>
+
+      <AppText variant="caption" color="#64748B" style={styles.tabSubtitle}>
+        {currentTabMeta.subtitle}
+      </AppText>
+
+      {/* Summary Metrics Strip */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, flexShrink: 0, minHeight: 76 }}
+        contentContainerStyle={styles.metricsRow}>
+        <View style={styles.metricCard}>
+          <AppText variant="caption" color="#64748B" style={styles.metricLabel}>
+            TOTAL SESSIONS
+          </AppText>
+          <AppText variant="h2" color="#0F172A" style={styles.metricValue}>
+            {totalElements}
+          </AppText>
         </View>
-        {!isMobile ? (
-          <View style={styles.filterSummary}>
-            <View style={styles.newBadge}>
-              <Icon name="bell" size={12} color="#DC2626" />
-              <AppText style={styles.newBadgeText}>
-                {unacknowledgedCount} New
-              </AppText>
-            </View>
-            <AppText style={styles.recordCount}>
-              {activities.length} records loaded
+        <View style={styles.metricCard}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <View style={[styles.statusDot, { backgroundColor: EMERALD }]} />
+            <AppText variant="caption" color="#047857" style={styles.metricLabel}>
+              LIVE NOW
             </AppText>
           </View>
-        ) : null}
-      </View>
-
-      <View
-        style={[
-          styles.statGrid,
-          isMobile && styles.statGridMobile,
-        ]}
-      >
-        <StatCard label="Total activities" value={totalActivities} width={isMobile ? '48.5%' : '24%'} />
-        <StatCard label="Unique customers" value={stats.uniqueCustomers} width={isMobile ? '48.5%' : '24%'} />
-        <StatCard label="Live sessions" value={stats.liveCount} width={isMobile ? '48.5%' : '24%'} />
-        <StatCard label="Inactive sessions" value={stats.inactiveCount} width={isMobile ? '48.5%' : '24%'} />
-      </View>
-      <AppText style={styles.note}>{propertyStatsOnFirstPageNote}</AppText>
-
-      {actionError ? (
-        <AppText style={styles.errorText} accessibilityRole="alert">
-          {actionError}
-        </AppText>
-      ) : null}
-      {loadError ? (
-        <View style={styles.errorCard}>
-          <AppText style={styles.errorText} accessibilityRole="alert">
-            {loadError}
+          <AppText variant="h2" color="#047857" style={styles.metricValue}>
+            {liveCount}
           </AppText>
-          <Pressable
-            onPress={() => void loadActivity(activeTab)}
-            style={styles.retryButton}
-          >
-            <AppText style={styles.retryText}>Try again</AppText>
-          </Pressable>
         </View>
-      ) : loading ? (
-        <View style={styles.statePanel}>
-          <ActivityIndicator size="small" color={pmsAdminColors.primary} />
-          <AppText style={styles.muted}>Loading customer activity…</AppText>
+        <View style={styles.metricCard}>
+          <AppText variant="caption" color="#B45309" style={styles.metricLabel}>
+            UNACKNOWLEDGED
+          </AppText>
+          <AppText variant="h2" color="#B45309" style={styles.metricValue}>
+            {unacknowledgedCount}
+          </AppText>
         </View>
-      ) : activities.length === 0 ? (
-        <View style={styles.statePanel}>
-          <Icon name="eye" size={30} color="#94A3B8" />
-          <AppText style={styles.emptyTitle}>No activity found</AppText>
-          <AppText style={styles.muted}>
-            Activity will appear here when customers use the app.
+        <View style={styles.metricCard}>
+          <AppText variant="caption" color={MAROON} style={styles.metricLabel}>
+            UNIQUE CUSTOMERS
+          </AppText>
+          <AppText variant="h2" color={MAROON} style={styles.metricValue}>
+            {computedUniqueCustomers}
+          </AppText>
+        </View>
+      </ScrollView>
+
+      {/* Search & Quick Filter Bar */}
+      <View style={styles.searchWrap}>
+        <View style={styles.searchBox}>
+          <Icon name="search" size={16} color="#94A3B8" />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search name, phone, email, property, city..."
+            placeholderTextColor="#94A3B8"
+            style={styles.searchInput}
+          />
+          {searchQuery ? (
+            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+              <Icon name="x" size={16} color="#94A3B8" />
+            </Pressable>
+          ) : null}
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingTop: 8 }}>
+          {QUICK_FILTERS.map(f => {
+            const active = quickFilter === f.key;
+            return (
+              <Pressable
+                key={f.key}
+                onPress={() => setQuickFilter(f.key)}
+                style={[styles.filterChip, active && styles.filterChipActive]}>
+                <AppText
+                  variant="caption"
+                  color={active ? '#FFFFFF' : '#475569'}
+                  style={{ fontWeight: '700', fontSize: 11.5 }}>
+                  {f.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Activity List */}
+      {loading ? (
+        <View style={styles.centerState}>
+          <ActivityIndicator size="large" color={MAROON} />
+          <AppText variant="caption" color="#64748B" style={{ marginTop: 10 }}>
+            Loading customer activity...
           </AppText>
         </View>
       ) : (
-        <View style={styles.activityList}>
-          {activities.map(activity => {
-            const acknowledged = isAcknowledged(activity);
-            const rowId = String(activity.id);
-            return (
-              <View key={rowId} style={styles.activityCard}>
-                <View style={styles.activityTop}>
-                  <View style={styles.activityHeading}>
-                    <AppText style={styles.customerName} numberOfLines={1}>
-                      {activity.customerName || 'Unknown customer'}
-                    </AppText>
-                    <AppText style={styles.activityTitle} numberOfLines={2}>
-                      {activityTitle(activity, activeTab)}
-                    </AppText>
-                  </View>
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      isTrue(activity.live)
-                        ? styles.liveBadge
-                        : styles.inactiveBadge,
-                    ]}
-                  >
-                    <AppText
-                      style={[
-                        styles.statusText,
-                        isTrue(activity.live)
-                          ? styles.liveText
-                          : styles.inactiveText,
-                      ]}
-                    >
-                      {isTrue(activity.live) ? 'LIVE' : 'INACTIVE'}
-                    </AppText>
-                  </View>
-                </View>
-                <AppText style={styles.activitySubtitle}>
-                  {activitySubtitle(activity, activeTab) || '—'}
-                </AppText>
-                <AppText style={styles.timestamp}>
-                  Last active:{' '}
-                  {formatDate(getLastActivityTime(activity, activeTab))}
-                </AppText>
-                <View
-                  style={[
-                    styles.activityFooter,
-                    isMobile && styles.activityFooterMobile,
-                  ]}
-                >
-                  <AppText
-                    style={[
-                      styles.ackStatus,
-                      acknowledged ? styles.acknowledged : styles.newActivity,
-                    ]}
-                  >
-                    {acknowledged ? 'Acknowledged' : 'New activity'}
+        <FlatList
+          data={filteredActivities}
+          keyExtractor={(item, idx) => String(item.id ?? idx)}
+          renderItem={renderCard}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void fetchTabData(activeTab, 0, 'refresh')}
+              tintColor={MAROON}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <Icon name="eye" size={30} color="#CBD5E1" />
+              <AppText variant="label" color="#334155" style={{ marginTop: 8 }}>
+                No activity records found
+              </AppText>
+              <AppText variant="caption" color="#64748B" style={{ marginTop: 4, textAlign: 'center' }}>
+                Try changing the tab, search query, or filter chip.
+              </AppText>
+            </View>
+          }
+          ListFooterComponent={
+            activities.length > 0 && activities.length < totalElements ? (
+              <Pressable
+                disabled={loadingMore}
+                onPress={() => void fetchTabData(activeTab, page + 1, 'append')}
+                style={styles.loadMoreBtn}>
+                {loadingMore ? (
+                  <ActivityIndicator size="small" color={MAROON} />
+                ) : (
+                  <AppText variant="caption" color={MAROON} style={{ fontWeight: '800' }}>
+                    Load More ({activities.length} / {totalElements})
                   </AppText>
-                  <View
-                    style={[
-                      styles.actions,
-                      isMobile && styles.actionsMobile,
-                    ]}
-                  >
-                    <Pressable
-                      onPress={() => void openActivity(activity)}
-                      style={styles.detailsButton}
-                      accessibilityRole="button"
-                      accessibilityLabel={`View details for ${
-                        activity.customerName || 'customer activity'
-                      }`}
-                    >
-                      <AppText style={styles.detailsButtonText}>
-                        Details
-                      </AppText>
-                    </Pressable>
-                    {!acknowledged ? (
-                      <Pressable
-                        onPress={() => void acknowledge(activity)}
-                        disabled={acknowledgingId === rowId}
-                        style={[
-                          styles.ackButton,
-                          acknowledgingId === rowId && styles.disabled,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Acknowledge activity"
-                      >
-                        {acknowledgingId === rowId ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <AppText style={styles.ackButtonText}>
-                            Acknowledge
-                          </AppText>
-                        )}
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-              </View>
-            );
-          })}
-        </View>
+                )}
+              </Pressable>
+            ) : undefined
+          }
+        />
       )}
 
+      {/* Detail & Event History Modal */}
       <Modal
-        visible={selectedActivity !== null}
+        visible={Boolean(selectedActivity)}
         transparent
-        animationType="fade"
-        onRequestClose={closeDetails}
-      >
+        animationType="slide"
+        onRequestClose={() => setSelectedActivity(null)}>
         <View style={styles.modalBackdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={closeDetails}
-            accessibilityRole="button"
-            accessibilityLabel="Close activity details"
-          />
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <AppText variant="h3" color="#0F172A" style={styles.modalTitle}>
-                Activity details
-              </AppText>
-              <Pressable
-                onPress={closeDetails}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-              >
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <AppText variant="h3" color="#0F172A" numberOfLines={1}>
+                  {String(selectedActivity?.customerName || 'Customer Details')}
+                </AppText>
+                <View style={[styles.statusPill, selectedActivity && isLive(selectedActivity) ? styles.livePill : styles.inactivePill, { alignSelf: 'flex-start', marginTop: 4 }]}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      {
+                        backgroundColor:
+                          selectedActivity && isLive(selectedActivity) ? EMERALD : '#94A3B8',
+                      },
+                    ]}
+                  />
+                  <AppText
+                    variant="caption"
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '800',
+                      color:
+                        selectedActivity && isLive(selectedActivity) ? '#047857' : '#475569',
+                    }}>
+                    {selectedActivity && isLive(selectedActivity) ? 'LIVE' : 'INACTIVE'}
+                  </AppText>
+                </View>
+              </View>
+              <Pressable onPress={() => setSelectedActivity(null)} hitSlop={8}>
                 <Icon name="x" size={20} color="#64748B" />
               </Pressable>
             </View>
-            {selectedActivity ? (
-              <ScrollView
-                style={styles.modalScroll}
-                keyboardShouldPersistTaps="handled"
-              >
-                <DetailField
-                  label="Customer"
-                  value={selectedActivity.customerName}
-                />
-                <DetailField
-                  label="Email"
-                  value={selectedActivity.customerEmail}
-                />
-                <DetailField
-                  label="Mobile"
-                  value={selectedActivity.customerMobile}
-                />
-                <DetailField
-                  label="Account status"
-                  value={selectedActivity.accountStatus || 'CUSTOMER'}
-                />
-                <DetailField
-                  label="Activity"
-                  value={activityTitle(selectedActivity, activeTab)}
-                />
-                <DetailField
-                  label="Property type"
-                  value={selectedActivity.propertyType}
-                />
-                <DetailField
-                  label="Property ID"
-                  value={selectedActivity.propertyId}
-                />
-                <DetailField
-                  label="Location"
-                  value={getActivityLocation(selectedActivity)}
-                />
-                <DetailField
-                  label="Started at"
-                  value={formatDate(
-                    selectedActivity.startedAt ??
-                      selectedActivity.firstViewedAt,
-                  )}
-                />
-                <DetailField
-                  label="Last activity"
-                  value={formatDate(
-                    getLastActivityTime(selectedActivity, activeTab),
-                  )}
-                />
-                <DetailField
-                  label="Session status"
-                  value={isTrue(selectedActivity.live) ? 'Live' : 'Inactive'}
-                />
-                <DetailField
-                  label="Acknowledgement"
-                  value={
-                    isAcknowledged(selectedActivity)
-                      ? `Acknowledged ${formatDate(
-                          selectedActivity.acknowledgedAt,
-                        )}`
-                      : 'Not acknowledged'
-                  }
-                />
 
-                {activeTab === 'SEARCH' ? (
-                  <SearchFilters rawFilters={selectedActivity.filtersJson} />
-                ) : null}
-                {activeTab === 'VISIT_MODAL' ? (
+            <ScrollView contentContainerStyle={styles.modalBody} showsVerticalScrollIndicator={false}>
+              {/* Section 1: Customer Information */}
+              <View style={styles.sectionBox}>
+                <AppText variant="caption" color={MAROON} style={styles.sectionTitle}>
+                  CUSTOMER INFORMATION
+                </AppText>
+                <AppText variant="caption" color="#334155">Name: {String(selectedActivity?.customerName || '—')}</AppText>
+                <AppText variant="caption" color="#334155">Email: {String(selectedActivity?.customerEmail || '—')}</AppText>
+                <AppText variant="caption" color="#334155">
+                  Phone: {String(selectedActivity?.customerMobile || selectedActivity?.mobileNumber || selectedActivity?.phone || selectedActivity?.customerPhone || '—')}
+                </AppText>
+                <AppText variant="caption" color="#334155">
+                  Account Status: {String(selectedActivity?.accountStatus || 'CUSTOMER')}
+                </AppText>
+                <AppText variant="caption" color="#334155">Customer ID: {String(selectedActivity?.customerId ?? '—')}</AppText>
+              </View>
+
+              {/* Section 2: Tab Details */}
+              <View style={styles.sectionBox}>
+                <AppText variant="caption" color={MAROON} style={styles.sectionTitle}>
+                  {activeTab === 'PROPERTY_VIEWING'
+                    ? 'PROPERTY DETAILS'
+                    : activeTab === 'SEARCH'
+                      ? 'SEARCH CRITERIA'
+                      : 'VISIT MODAL DETAILS'}
+                </AppText>
+                {activeTab === 'PROPERTY_VIEWING' ? (
                   <>
-                    <DetailField
-                      label="Booking"
-                      value={
-                        selectedActivity.bookingId
-                          ? `#${selectedActivity.bookingId}`
-                          : 'Not booked'
-                      }
-                    />
-                    <DetailField
-                      label="Selected visit date"
-                      value={selectedActivity.selectedVisitDate}
-                    />
-                    <DetailField
-                      label="Selected time slot"
-                      value={selectedActivity.selectedTimeSlot}
-                    />
+                    <AppText variant="caption" color="#334155">Property ID: #{String(selectedActivity?.propertyId ?? '—')}</AppText>
+                    <AppText variant="caption" color="#334155">Type: {String(selectedActivity?.propertyType || '—')}</AppText>
+                    <AppText variant="caption" color="#334155">Title: {String(selectedActivity?.propertyTitle || '—')}</AppText>
+                    <AppText variant="caption" color="#334155">Location: {String(selectedActivity?.area || selectedActivity?.city || selectedActivity?.location || '—')}</AppText>
                   </>
-                ) : null}
+                ) : activeTab === 'SEARCH' ? (
+                  <AppText variant="caption" color="#334155">
+                    {Object.entries(parseFilters(selectedActivity?.filtersJson))
+                      .map(([k, v]) => `${k}: ${String(v)}`)
+                      .join('\n') || 'No filter details recorded.'}
+                  </AppText>
+                ) : (
+                  <>
+                    <AppText variant="caption" color="#334155">
+                      Booking: {selectedActivity?.bookingId ? `#${selectedActivity.bookingId}` : 'Not booked'}
+                    </AppText>
+                    <AppText variant="caption" color="#334155">
+                      Visit Date: {String(selectedActivity?.selectedVisitDate || selectedActivity?.preferredVisitDate || '—')}
+                    </AppText>
+                    <AppText variant="caption" color="#334155">
+                      Time Slot: {String(selectedActivity?.selectedTimeSlot || selectedActivity?.preferredTime || '—')}
+                    </AppText>
+                  </>
+                )}
+              </View>
 
-                {activeTab !== 'PROPERTY_VIEWING' ? (
-                  <View style={styles.eventsSection}>
-                    <AppText style={styles.eventsTitle}>Event history</AppText>
-                    {eventLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={pmsAdminColors.primary}
-                      />
-                    ) : eventError ? (
-                      <AppText
-                        style={styles.errorText}
-                        accessibilityRole="alert"
-                      >
-                        {eventError}
-                      </AppText>
-                    ) : events.length ? (
-                      events.map((event, index) => (
-                        <View
-                          key={String(
-                            event.id ?? `${event.eventType}-${index}`,
-                          )}
-                          style={styles.eventRow}
-                        >
-                          <View style={styles.eventDot} />
-                          <View style={styles.eventContent}>
-                            <AppText style={styles.eventTitle}>
-                              {event.eventType || 'Activity event'}
+              {/* Section 3: Session Information */}
+              <View style={styles.sectionBox}>
+                <AppText variant="caption" color={MAROON} style={styles.sectionTitle}>
+                  SESSION INFORMATION
+                </AppText>
+                <AppText variant="caption" color="#334155">
+                  Started: {formatDateTime(selectedActivity?.startedAt || selectedActivity?.firstViewedAt || selectedActivity?.createdAt)}
+                </AppText>
+                <AppText variant="caption" color="#334155">
+                  Last Activity: {formatDateTime(selectedActivity?.lastActivityAt || selectedActivity?.lastViewedAt || selectedActivity?.startedAt || selectedActivity?.firstViewedAt || selectedActivity?.updatedAt)}
+                </AppText>
+                {activeTab === 'SEARCH' ? (
+                  <AppText variant="caption" color="#334155">
+                    Last Heartbeat: {formatDateTime(selectedActivity?.lastHeartbeatAt || selectedActivity?.lastActivityAt || selectedActivity?.startedAt)}
+                  </AppText>
+                ) : null}
+                <AppText variant="caption" color="#334155">
+                  Logged In Status: {selectedActivity && isLive(selectedActivity) ? 'LIVE' : 'INACTIVE'}
+                </AppText>
+                <AppText variant="caption" color="#334155">
+                  Last Active: {formatRelative(selectedActivity?.lastActivityAt || selectedActivity?.lastViewedAt || selectedActivity?.lastHeartbeatAt || selectedActivity?.updatedAt)}
+                </AppText>
+              </View>
+
+              {/* Section 4: Event History Timeline */}
+              {(activeTab === 'SEARCH' || activeTab === 'VISIT_MODAL') ? (
+                <View style={styles.sectionBox}>
+                  <AppText variant="caption" color={MAROON} style={styles.sectionTitle}>
+                    EVENT HISTORY TIMELINE
+                  </AppText>
+                  {eventsLoading ? (
+                    <ActivityIndicator size="small" color={MAROON} />
+                  ) : events.length === 0 ? (
+                    <AppText variant="caption" color="#64748B">
+                      No events recorded yet.
+                    </AppText>
+                  ) : (
+                    <View style={styles.timelineWrap}>
+                      {events.map((ev, idx) => (
+                        <View key={String(ev.id ?? idx)} style={styles.timelineItem}>
+                          <View style={styles.timelineDot} />
+                          <View style={{ flex: 1 }}>
+                            <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
+                              {humanizeEventType(ev.eventType)}
                             </AppText>
-                            <AppText style={styles.muted}>
-                              {formatDate(event.createdAt)}
+                            <AppText variant="caption" color="#64748B" style={{ fontSize: 11 }}>
+                              {formatDateTime(ev.createdAt)}
                             </AppText>
-                            {event.fieldName ? (
-                              <AppText style={styles.eventDetail}>
-                                {event.fieldName}: {text(event.oldValue) || '—'}{' '}
-                                → {text(event.newValue) || '—'}
-                              </AppText>
-                            ) : null}
-                            {event.eventDetails ? (
-                              <AppText style={styles.eventDetail}>
-                                {event.eventDetails}
+                            {ev.fieldName ? (
+                              <AppText variant="caption" color="#334155" style={{ fontSize: 11.5 }}>
+                                {ev.fieldName}: {String(ev.oldValue ?? '—')} → {String(ev.newValue ?? '—')}
                               </AppText>
                             ) : null}
                           </View>
                         </View>
-                      ))
-                    ) : (
-                      <AppText style={styles.muted}>
-                        No events recorded for this activity.
-                      </AppText>
-                    )}
-                  </View>
-                ) : null}
-                {!isAcknowledged(selectedActivity) ? (
-                  <>
-                    {detailActionError ? (
-                      <AppText
-                        style={styles.errorText}
-                        accessibilityRole="alert"
-                      >
-                        {detailActionError}
-                      </AppText>
-                    ) : null}
-                    <Pressable
-                      onPress={() => void acknowledge(selectedActivity)}
-                      disabled={acknowledgingId === String(selectedActivity.id)}
-                      style={[
-                        styles.modalAckButton,
-                        acknowledgingId === String(selectedActivity.id) &&
-                          styles.disabled,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      {acknowledgingId === String(selectedActivity.id) ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
-                      ) : (
-                        <AppText style={styles.ackButtonText}>
-                          Acknowledge activity
-                        </AppText>
-                      )}
-                    </Pressable>
-                  </>
-                ) : null}
-              </ScrollView>
-            ) : null}
+                      ))}
+                    </View>
+                  )}
+                </View>
+              ) : null}
+            </ScrollView>
+
+            <View style={[styles.modalFooter, { paddingBottom: Math.max(insets.bottom, 12) + 12 }]}>
+              <AppText variant="caption" color="#64748B" style={{ flex: 1, fontSize: 11.5 }}>
+                {selectedActivity && isAck(selectedActivity)
+                  ? `Acknowledged ${formatDateTime(selectedActivity.acknowledgedAt)}`
+                  : 'Awaiting acknowledgement'}
+              </AppText>
+              <Pressable onPress={() => setSelectedActivity(null)} style={styles.detailBtn}>
+                <AppText variant="caption" color="#334155" style={{ fontWeight: '700' }}>
+                  Close
+                </AppText>
+              </Pressable>
+              {canAcknowledge && selectedActivity && !isAck(selectedActivity) ? (
+                <Pressable
+                  disabled={acknowledgingId === selectedActivity.id}
+                  onPress={() => void handleAcknowledge(selectedActivity)}
+                  style={styles.ackBtn}>
+                  <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700' }}>
+                    {acknowledgingId === selectedActivity.id ? 'Saving…' : 'Acknowledge'}
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
       </Modal>
-    </ScrollView>
-  );
-}
-
-function DetailField({ label, value }: { label: string; value: unknown }) {
-  const display = text(value);
-  if (!display) return null;
-  return (
-    <View style={styles.detailField}>
-      <AppText style={styles.detailLabel}>{label}</AppText>
-      <AppText style={styles.detailValue}>{display}</AppText>
     </View>
   );
 }
 
-function SearchFilters({ rawFilters }: { rawFilters: unknown }) {
-  const parsed = parseSearchFilters(rawFilters);
-  const entries = Object.entries(parsed.values);
-  const locations = new Set(['location', 'city', 'area', 'keyword']);
+export function AdminCustomerViewingTrackerScreen() {
   return (
-    <View style={styles.filtersSection}>
-      <AppText style={styles.eventsTitle}>Applied search filters</AppText>
-      {parsed.error ? (
-        <AppText style={styles.errorText}>{parsed.error}</AppText>
-      ) : entries.length ? (
-        entries
-          .filter(([key]) => !locations.has(key.toLowerCase()))
-          .map(([key, value]) => (
-            <DetailField key={key} label={key} value={value} />
-          ))
-      ) : (
-        <AppText style={styles.muted}>No search filters recorded.</AppText>
-      )}
-    </View>
+    <RoleGuard screenName="AdminCustomerViewingTracker">
+      <AdminCustomerViewingTracker />
+    </RoleGuard>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 14, paddingBottom: 32, gap: 12 },
-  contentMobile: { paddingHorizontal: 10, paddingTop: 10, paddingBottom: 24, gap: 9 },
+  screen: { flex: 1, backgroundColor: '#FAFAFA' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 14,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  headerTitle: { fontSize: 19, fontWeight: '800' },
+  alertBadge: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  refreshBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+  },
+  tabBtnActive: {
+    backgroundColor: MAROON,
+    borderColor: MAROON,
+  },
+  tabSubtitle: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 8,
+    fontSize: 11.5,
+  },
+  metricsRow: {
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  metricCard: {
+    minWidth: 124,
+    minHeight: 62,
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  metricLabel: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.4 },
+  metricValue: { fontWeight: '800', marginTop: 2, fontSize: 20 },
+  searchWrap: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 42,
+  },
+  searchInput: {
+    flex: 1,
+    marginLeft: 8,
+    fontSize: 13,
+    color: '#0F172A',
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     backgroundColor: '#FFFFFF',
   },
-  headerMobile: { padding: 10, gap: 8 },
-  headerIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FCE7F3',
+  filterChipActive: {
+    backgroundColor: MAROON,
+    borderColor: MAROON,
   },
-  headerText: { flex: 1, gap: 3 },
-  title: { fontSize: 17, fontWeight: '700' },
-  refreshButton: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+  centerState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  card: {
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 8,
-  },
-  pressed: { opacity: 0.75 },
-  filterSection: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    borderRadius: 14,
+    padding: 14,
     gap: 10,
   },
-  filterSectionMobile: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: 8,
-  },
-  filterHeaderMobile: {
-    flexDirection: 'row',
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  avatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FDF2F4',
+    borderWidth: 1,
+    borderColor: '#F3D0D8',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
-  filterTitle: {
-    color: '#334155',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  filterSummary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  newBadge: {
+  avatarText: { fontWeight: '800', fontSize: 13 },
+  customerName: { fontSize: 14.5, fontWeight: '800' },
+  pillCol: { alignItems: 'flex-end', gap: 4 },
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 28,
-    paddingHorizontal: 9,
-    borderRadius: 20,
-    backgroundColor: '#FFE4E6',
-  },
-  newBadgeText: {
-    color: '#DC2626',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  recordCount: {
-    color: '#64748B',
-    fontSize: 11,
-  },
-  tabs: { flexDirection: 'row', gap: 8 },
-  tabsMobile: {
-    width: '100%',
-    gap: 6,
-  },
-  tabsDesktop: {
-    flex: 1,
-  },
-  tab: {
-    minHeight: 38,
-    paddingHorizontal: 13,
-    flexDirection: 'row',
-    gap: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
   },
-  tabMobile: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 44,
+  livePill: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+  inactivePill: { backgroundColor: '#F8FAFC', borderColor: '#CBD5E1' },
+  ackPill: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+  unackPill: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  summaryBox: {
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
-    paddingHorizontal: 6,
-  },
-  tabActive: {
-    backgroundColor: pmsAdminColors.primary,
-    borderColor: pmsAdminColors.primary,
-  },
-  tabText: { color: '#475569', fontSize: 12, fontWeight: '600' },
-  tabTextActive: { color: '#FFFFFF' },
-  statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  statGridMobile: { rowGap: 8 },
-  statCard: {
-    minHeight: 72,
-    justifyContent: 'center',
     padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    gap: 2,
   },
-  statValue: { color: '#0F172A', fontSize: 20, fontWeight: '800' },
-  statLabel: {
-    marginTop: 2,
-    color: '#64748B',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  note: { color: '#64748B', fontSize: 10 },
-  activityList: { gap: 10 },
-  activityCard: {
-    padding: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-    gap: 7,
-  },
-  activityTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  activityHeading: { flex: 1, gap: 3 },
-  customerName: { color: '#0F172A', fontSize: 14, fontWeight: '700' },
-  activityTitle: {
-    color: pmsAdminColors.primary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  activitySubtitle: { color: '#475569', fontSize: 12, lineHeight: 17 },
-  timestamp: { color: '#64748B', fontSize: 11 },
-  statusBadge: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
-  liveBadge: { backgroundColor: '#FDF2F2' },
-  inactiveBadge: { backgroundColor: '#F1F5F9' },
-  statusText: { fontSize: 9, fontWeight: '800' },
-  liveText: { color: '#940106' },
-  inactiveText: { color: '#64748B' },
-  activityFooter: {
+  cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2,
   },
-  activityFooterMobile: {
-    alignItems: 'stretch',
-  },
-  ackStatus: { fontSize: 11, fontWeight: '700' },
-  acknowledged: { color: '#940106' },
-  newActivity: { color: '#B45309' },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  actionsMobile: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  detailsButton: {
-    minHeight: 34,
-    justifyContent: 'center',
-    paddingHorizontal: 11,
+  detailBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 7,
+    backgroundColor: '#FFFFFF',
   },
-  detailsButtonText: { color: '#334155', fontSize: 11, fontWeight: '700' },
-  ackButton: {
-    minHeight: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
+  ackBtn: {
     paddingHorizontal: 11,
-    borderRadius: 7,
-    backgroundColor: pmsAdminColors.primary,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: MAROON,
   },
-  ackButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  disabled: { opacity: 0.55 },
-  statePanel: {
-    minHeight: 150,
+  emptyState: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, paddingHorizontal: 20 },
+  loadMoreBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 9,
-    padding: 20,
-    borderRadius: 12,
+    paddingVertical: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     backgroundColor: '#FFFFFF',
+    marginTop: 4,
   },
-  emptyTitle: { color: '#334155', fontSize: 14, fontWeight: '700' },
-  muted: { color: '#64748B', fontSize: 11 },
-  errorCard: {
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: 10,
-    backgroundColor: '#FEF2F2',
-    gap: 8,
-  },
-  errorText: { color: '#B91C1C', fontSize: 12 },
-  retryButton: {
-    alignSelf: 'flex-start',
-    paddingVertical: 5,
-    paddingHorizontal: 9,
-  },
-  retryText: { color: pmsAdminColors.primary, fontSize: 12, fontWeight: '700' },
   modalBackdrop: {
     flex: 1,
-    justifyContent: 'center',
-    padding: 16,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: 'rgba(15,23,42,0.45)',
+    justifyContent: 'flex-end',
   },
   modalCard: {
-    width: '100%',
-    maxWidth: 560,
-    maxHeight: '88%',
-    alignSelf: 'center',
-    padding: 16,
-    borderRadius: 14,
     backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '88%',
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  modalTitle: { fontSize: 18, fontWeight: '700' },
-  modalScroll: { flexGrow: 0 },
-  detailField: {
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-    gap: 3,
+    borderBottomColor: '#E2E8F0',
   },
-  detailLabel: { color: '#64748B', fontSize: 10, fontWeight: '700' },
-  detailValue: { color: '#0F172A', fontSize: 13 },
-  filtersSection: { marginTop: 13, gap: 3 },
-  eventsSection: { marginTop: 14, gap: 10 },
-  eventsTitle: { color: '#0F172A', fontSize: 13, fontWeight: '700' },
-  eventRow: { flexDirection: 'row', gap: 9 },
-  eventDot: {
+  modalBody: { padding: 16, gap: 12 },
+  sectionBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    gap: 4,
+  },
+  sectionTitle: { fontWeight: '800', fontSize: 10.5, letterSpacing: 0.5, marginBottom: 4 },
+  timelineWrap: {
+    borderLeftWidth: 2,
+    borderLeftColor: 'rgba(122,27,46,0.25)',
+    paddingLeft: 12,
+    gap: 10,
+  },
+  timelineItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  timelineDot: {
     width: 8,
     height: 8,
-    marginTop: 5,
     borderRadius: 4,
-    backgroundColor: pmsAdminColors.primary,
+    backgroundColor: MAROON,
+    marginLeft: -17,
+    marginTop: 4,
   },
-  eventContent: { flex: 1, paddingBottom: 8, gap: 3 },
-  eventTitle: { color: '#0F172A', fontSize: 12, fontWeight: '700' },
-  eventDetail: { color: '#475569', fontSize: 11, lineHeight: 16 },
-  modalAckButton: {
-    minHeight: 42,
+  modalFooter: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 14,
-    borderRadius: 8,
-    backgroundColor: pmsAdminColors.primary,
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
   },
 });
+
+export default AdminCustomerViewingTrackerScreen;

@@ -185,62 +185,6 @@ function AdminUsersContent() {
         }
         keyboardShouldPersistTaps="handled"
       >
-        {/* Customers Header Card */}
-        <View style={styles.headerCard}>
-          <View style={styles.headerTopRow}>
-            <View style={styles.headerTitleGroup}>
-              <View style={styles.headerIconWrapper}>
-                <Icon
-                  name="users"
-                  size={isSmallPhone ? 20 : 22}
-                  color="#BE185D"
-                />
-              </View>
-              <View style={styles.headerTitles}>
-                <View style={styles.titleBadgeRow}>
-                  <AppText
-                    variant="h2"
-                    color="#0F172A"
-                    style={styles.screenTitle}
-                  >
-                    Customers
-                  </AppText>
-                  <View style={styles.managementBadge}>
-                    <AppText style={styles.managementBadgeText}>
-                      MANAGEMENT
-                    </AppText>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.headerActions}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.refreshButton,
-                  pressed && styles.refreshButtonPressed,
-                ]}
-                onPress={() => fetchUsers(true, page)}
-                accessibilityRole="button"
-                accessibilityLabel="Refresh customers"
-              >
-                <Icon name="refresh" size={13} color="#475569" />
-                {!isSmallPhone ? (
-                  <AppText style={styles.refreshButtonText}>Refresh</AppText>
-                ) : null}
-              </Pressable>
-            </View>
-          </View>
-
-          <AppText
-            variant="caption"
-            color="#64748B"
-            style={styles.screenSubtitle}
-          >
-            View and monitor registered customer accounts.
-          </AppText>
-        </View>
-
         {/* Metric Tiles - Fully Responsive Grid */}
         <View
           style={[
@@ -742,9 +686,8 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   screenTitle: {
-    fontSize: 21,
-    lineHeight: 28,
-    fontWeight: '900',
+    fontSize: 19,
+    fontWeight: '800',
     color: '#0F172A',
   },
   managementBadge: {

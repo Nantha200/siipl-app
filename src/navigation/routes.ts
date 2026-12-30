@@ -35,6 +35,8 @@ import {
 import { VisitManagementScreen } from '../screens/VisitManagementScreen';
 import { AdminUsersScreen } from '../screens/AdminUsersScreen';
 import { AdminCustomerViewingTrackerScreen } from '../screens/AdminCustomerViewingTrackerScreen';
+import { StaffManagementScreen } from '../screens/StaffManagementScreen';
+import { AdminSettingsScreen } from '../screens/AdminSettingsScreen';
 import { AdminPropertyReviewTrackerScreen } from '../screens/AdminPropertyReviewTrackerScreen';
 import { UnifiedPropertiesRouteScreen } from '../screens/UnifiedPropertiesScreen';
 import type { RootScreenName } from '../types/navigation';
@@ -422,11 +424,17 @@ export const SCREENS: Record<RootScreenName, ScreenMeta> = {
     stage: 6,
     component: AdminPropertyReviewTrackerScreen,
   },
+  AdminSettings: {
+    title: 'Settings',
+    web: '/settings',
+    stage: 6,
+    component: AdminSettingsScreen,
+  },
   AdminStaff: {
     title: 'Staff Management',
     web: '/staff',
     stage: 6,
-    component: AdminModuleScreen,
+    component: StaffManagementScreen,
   },
   AdminBlogs: {
     title: 'Blogs',

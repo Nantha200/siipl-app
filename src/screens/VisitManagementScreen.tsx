@@ -972,44 +972,52 @@ export function VisitManagementScreen({
     }
   };
 
-  const exportVisitsPdf = async () => {
-    const pdfPath = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/property-visits-${Date.now()}.pdf`;
-    const rows = filteredRecords.map(record => ({
-      id: String(visitId(record) ?? '—'),
-      status: visitStatus(record).replace(/_/g, ' '),
-      property: getPropertyTitle(record),
-      customer: getCustomerName(record),
-      location: getLocation(record),
-      date: `${displayVisitDate(confirmedDate(record) || requestedDate(record))} · ${confirmedTime(record) || requestedTime(record) || 'Time unavailable'
-        }`,
-    }));
+  const exportVisitsExcel = async () => {
+    const csvPath = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/property-visits-${Date.now()}.csv`;
+    const escapeCell = (value: unknown) => {
+      const str = String(value ?? '').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+    const header = ['Booking ID', 'Status', 'Property', 'Customer', 'Phone', 'Email', 'Location', 'Date & Time'].join(',');
+    const lines = filteredRecords.map(record =>
+      [
+        visitId(record) ?? '',
+        visitStatus(record).replace(/_/g, ' '),
+        getPropertyTitle(record),
+        getCustomerName(record),
+        String((record as any).customerMobile ?? (record as any).customerPhone ?? ''),
+        String((record as any).customerEmail ?? ''),
+        getLocation(record),
+        `${displayVisitDate(confirmedDate(record) || requestedDate(record))} ${confirmedTime(record) || requestedTime(record) || ''}`.trim(),
+      ]
+        .map(escapeCell)
+        .join(','),
+    );
+    const csvContent = `\uFEFF${[header, ...lines].join('\n')}`;
     setExportBusy(true);
     try {
-      await ReactNativeBlobUtil.fs.writeFile(pdfPath, createPropertyVisitsPdf(rows), 'utf8');
+      await ReactNativeBlobUtil.fs.writeFile(csvPath, csvContent, 'utf8');
       const [savedFile] = await saveDocuments({
-        sourceUris: [encodeURI(`file://${pdfPath}`)],
-        fileName: 'property-visits.pdf',
-        mimeType: 'application/pdf',
+        sourceUris: [encodeURI(`file://${csvPath}`)],
+        fileName: 'property-visits.csv',
+        mimeType: 'text/csv',
         copy: true,
       });
       if (savedFile.error) throw new Error(savedFile.error);
-      Alert.alert('PDF exported', `${savedFile.name || 'property-visits.pdf'} was saved.`);
+      Alert.alert('Excel exported', `${savedFile.name || 'property-visits.csv'} was saved.`);
     } catch (exportError) {
       Alert.alert(
-        'PDF export failed',
-        exportError instanceof Error ? exportError.message : 'Unable to save the property visits PDF.',
+        'Excel export failed',
+        exportError instanceof Error ? exportError.message : 'Unable to save the property visits Excel file.',
       );
     } finally {
       setExportBusy(false);
       try {
-        if (await ReactNativeBlobUtil.fs.exists(pdfPath)) {
-          await ReactNativeBlobUtil.fs.unlink(pdfPath);
+        if (await ReactNativeBlobUtil.fs.exists(csvPath)) {
+          await ReactNativeBlobUtil.fs.unlink(csvPath);
         }
       } catch (cleanupError) {
-        Alert.alert(
-          'Temporary file cleanup failed',
-          cleanupError instanceof Error ? cleanupError.message : 'Unable to remove the temporary PDF.',
-        );
+        // Ignore cleanup failure for temp file
       }
     }
   };
@@ -1083,29 +1091,36 @@ export function VisitManagementScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: '#F5F7FB' }}>
-      {/* Modern iOS/Android Hero Header */}
-      <View style={[styles.heroHeader, { paddingTop: Math.max(insets.top + 4, 16) }]}>
-        <View style={styles.heroTopRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={styles.brandRow}>
-              <View style={styles.brandDot} />
-              <AppText variant="caption" color={colors.muted} style={styles.heroEyebrow}>
-                VISITS &amp; SCHEDULE
-              </AppText>
-            </View>
-            <View style={styles.titleTextRow}>
-              <AppText variant="h2" color={colors.ink} style={styles.titleText}>
-                {role === 'ADMIN' ? 'Property Visits' : 'My Visit Schedule'}
-              </AppText>
-              {totalCount !== null ? (
-                <View style={styles.totalBadge}>
-                  <AppText variant="caption" color={visitPalette.navy} style={styles.totalBadgeText}>
-                    {totalCount}
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
-          </View>
+      {/* Unified Responsive Curved Navy Header */}
+      <View
+        style={{
+          backgroundColor: '#17365D',
+          paddingTop: Math.max(insets.top, 28) + 10,
+          paddingBottom: 16,
+          paddingHorizontal: 16,
+          borderBottomLeftRadius: 24,
+          borderBottomRightRadius: 24,
+        }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Pressable
+            onPress={() => navigation.goBack()}
+            hitSlop={8}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 999,
+              backgroundColor: 'rgba(255,255,255,0.16)',
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+              Back
+            </AppText>
+          </Pressable>
           <View style={styles.heroIconActions}>
             <Pressable
               accessibilityRole="button"
@@ -1117,45 +1132,31 @@ export function VisitManagementScreen({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Export visits PDF"
-              onPress={exportVisitsPdf}
+              accessibilityLabel="Export visits Excel"
+              onPress={exportVisitsExcel}
               disabled={exportBusy}
               style={[styles.heroIconBtn, exportBusy && styles.refreshButtonDisabled]}>
               <Icon name="fileText" size={16} color={colors.ink} />
             </Pressable>
           </View>
         </View>
-
-        {role === 'ADMIN' ? (
-          <View style={styles.heroQuickActions}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setScheduleOpen(true)}
-              style={styles.heroPrimaryBtn}>
-              <Icon name="plus" size={15} color="#FFFFFF" />
-              <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '800' }}>
-                Schedule Visit
-              </AppText>
-            </Pressable>
-            {isAdminOrPmsAdmin && (onInviteTenant || navigation) ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  if (onInviteTenant) {
-                    onInviteTenant();
-                  } else if (navigation?.navigate) {
-                    navigation.navigate('AdminInvitations', { openCreate: true });
-                  }
-                }}
-                style={styles.heroGhostBtn}>
-                <Icon name="user" size={14} color={colors.ink} />
-                <AppText variant="caption" color={colors.ink} style={{ fontWeight: '700' }}>
-                  Invite Tenant
+        <View style={{ marginTop: 10 }}>
+          <AppText variant="caption" color="#CBD5E1" style={styles.heroEyebrow} numberOfLines={1}>
+            VISITS &amp; SCHEDULE
+          </AppText>
+          <View style={styles.titleTextRow}>
+            <AppText variant="h2" color="#FFFFFF" style={styles.titleText} numberOfLines={1}>
+              {role === 'ADMIN' ? 'Property Visits' : 'My Visit Schedule'}
+            </AppText>
+            {totalCount !== null ? (
+              <View style={[styles.totalBadge, { backgroundColor: 'rgba(255,255,255,0.18)' }]}>
+                <AppText variant="caption" color="#FFFFFF" style={styles.totalBadgeText}>
+                  {totalCount}
                 </AppText>
-              </Pressable>
+              </View>
             ) : null}
           </View>
-        ) : null}
+        </View>
       </View>
 
       <Screen
@@ -1434,7 +1435,7 @@ export function VisitManagementScreen({
         onRequestClose={() => setFilterMenu(null)}>
         <View style={styles.actionOverlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setFilterMenu(null)} />
-          <View style={styles.actionSheet}>
+          <View style={[styles.actionSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
             <View style={styles.detailHeader}>
               <AppText variant="h2">
                 {filterMenu === 'property' ? 'Filter by property' : 'Filter by date'}
@@ -1447,7 +1448,7 @@ export function VisitManagementScreen({
                 <Icon name="x" size={20} color={visitPalette.text} />
               </Pressable>
             </View>
-            <ScrollView style={styles.filterOptions}>
+            <ScrollView style={styles.filterOptions} contentContainerStyle={{ paddingBottom: 16 }}>
               {filterMenu === 'property' ? (
                 <>
                   <Pressable
@@ -1787,7 +1788,7 @@ export function VisitManagementScreen({
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
               style={{ width: '100%', maxHeight: '90%' }}>
-              <View style={[styles.actionSheet, { maxHeight: '100%', paddingBottom: Math.max(insets.bottom + 8, spacing.md) }]}>
+              <View style={[styles.actionSheet, { maxHeight: '100%', paddingBottom: Math.max(insets.bottom, 16) + 16 }]}>
                 <ScrollView
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
@@ -2600,18 +2601,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
-  },
-  brandDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 999,
-    backgroundColor: '#940106',
   },
   heroEyebrow: {
     fontSize: 10,

@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sessionStore } from '../api/auth';
 import { toApiError } from '../api/errors';
@@ -149,6 +150,7 @@ export function UnifiedPropertiesScreen({
 }: {
   initialOpenCreate?: boolean;
 }) {
+  const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
   const isCompact = screenWidth < 380;
@@ -407,25 +409,51 @@ export function UnifiedPropertiesScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: '#F5F7FB' }}>
-      <View style={[styles.appHeaderBanner, { paddingTop: Math.max(insets.top + 4, 16) }]}>
+      <View
+        style={[
+          styles.appHeaderBanner,
+          {
+            backgroundColor: '#17365D',
+            paddingTop: Math.max(insets.top, 28) + 10,
+            paddingBottom: 16,
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+          },
+        ]}>
         <View style={styles.topHeader}>
-          <View style={styles.titleRow}>
+          <View style={[styles.titleRow, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+            <Pressable
+              onPress={() => navigation?.goBack?.()}
+              hitSlop={8}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 999,
+                backgroundColor: 'rgba(255,255,255,0.16)',
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Go back">
+              <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+              <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+                Back
+              </AppText>
+            </Pressable>
             <View>
-              <View style={styles.brandRow}>
-                <View style={styles.brandDot} />
-                <AppText variant="caption" color={colors.muted} style={styles.headerEyebrow}>
-                  PORTFOLIO
-                </AppText>
-              </View>
+              <AppText variant="caption" color="#CBD5E1" style={styles.headerEyebrow}>
+                PORTFOLIO
+              </AppText>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <AppText
                   variant="h2"
-                  color={colors.ink}
+                  color="#FFFFFF"
                   style={[styles.pageTitle, isCompact && { fontSize: 19 }]}>
                   Properties
                 </AppText>
-                <View style={styles.pageCountPill}>
-                  <AppText variant="caption" color={pmsAdminColors.primary} style={styles.pageCount}>
+                <View style={[styles.pageCountPill, { backgroundColor: 'rgba(255,255,255,0.18)' }]}>
+                  <AppText variant="caption" color="#FFFFFF" style={styles.pageCount}>
                     {records.length}
                   </AppText>
                 </View>
@@ -542,52 +570,6 @@ export function UnifiedPropertiesScreen({
           </AppText>
         </Pressable>
 
-        {(isFo || isAgent || isAdmin) ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: statFilter === 'AWAITING' }}
-            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-            onPress={() => {
-              Keyboard.dismiss();
-              setVerificationFilter('ALL');
-              setStatFilter(prev => (prev === 'AWAITING' ? 'ALL' : 'AWAITING'));
-            }}
-            style={({ pressed }) => [
-              styles.nbStatChip,
-              statFilter === 'AWAITING' && styles.nbStatChipActive,
-              pressed && styles.nbChipPressed,
-            ]}>
-            <AppText
-              variant="caption"
-              color={statFilter === 'AWAITING' ? '#FFFFFF' : '#B45309'}
-              style={{ fontWeight: '700' }}>
-              Awaiting ({stats.awaiting})
-            </AppText>
-          </Pressable>
-        ) : null}
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: statFilter === 'APPROVED' }}
-          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-          onPress={() => {
-            Keyboard.dismiss();
-            setVerificationFilter('ALL');
-            setStatFilter(prev => (prev === 'APPROVED' ? 'ALL' : 'APPROVED'));
-          }}
-          style={({ pressed }) => [
-            styles.nbStatChip,
-            statFilter === 'APPROVED' && styles.nbStatChipActive,
-            pressed && styles.nbChipPressed,
-          ]}>
-          <AppText
-            variant="caption"
-            color={statFilter === 'APPROVED' ? '#FFFFFF' : '#1D4ED8'}
-            style={{ fontWeight: '700' }}>
-            Approved ({stats.approved})
-          </AppText>
-        </Pressable>
-
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ selected: statFilter === 'PUBLISHED' }}
@@ -609,30 +591,6 @@ export function UnifiedPropertiesScreen({
             Published ({stats.published})
           </AppText>
         </Pressable>
-
-        {(isAgent || isAdmin) ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: statFilter === 'REJECTED' }}
-            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-            onPress={() => {
-              Keyboard.dismiss();
-              setVerificationFilter('ALL');
-              setStatFilter(prev => (prev === 'REJECTED' ? 'ALL' : 'REJECTED'));
-            }}
-            style={({ pressed }) => [
-              styles.nbStatChip,
-              statFilter === 'REJECTED' && styles.nbStatChipActive,
-              pressed && styles.nbChipPressed,
-            ]}>
-            <AppText
-              variant="caption"
-              color={statFilter === 'REJECTED' ? '#FFFFFF' : '#DC2626'}
-              style={{ fontWeight: '700' }}>
-              Rejected ({stats.rejected})
-            </AppText>
-          </Pressable>
-        ) : null}
 
         {(isCompliance || isAdmin) ? (
           <Pressable
@@ -1485,18 +1443,6 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
-  },
-  brandDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 999,
-    backgroundColor: '#940106',
   },
   headerEyebrow: {
     fontSize: 10,
