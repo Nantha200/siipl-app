@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -211,7 +211,7 @@ export function EnquiryScreen() {
   };
 
   const handleCallSupport = () => {
-    Linking.openURL(telUrl(SIIPL_SUPPORT_PHONE)).catch(() => {});
+    Linking.openURL(telUrl(SIIPL_SUPPORT_PHONE)).catch(() => { });
   };
 
   if (status === 'success') {
@@ -272,9 +272,9 @@ export function EnquiryScreen() {
   }
 
   return (
-    <Screen keyboardAware>
-      {/* Unified Navy Header matching Support & Assistance */}
-      <View style={[styles.header, { marginTop: -insets.top, paddingTop: Math.max(insets.top, 28) + 16 }]}>
+    <Screen scroll={false} padded={false} keyboardAware>
+      {/* Fixed Unified Navy Header matching Support & Assistance */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + spacing.xs, 16) }]}>
         <View style={styles.brandRow}>
           <Pressable
             onPress={() => nav.goBack()}
@@ -288,301 +288,313 @@ export function EnquiryScreen() {
             </AppText>
           </Pressable>
           <View style={styles.brandDot} />
-          <AppText variant="caption" color="#E2E8F0" style={styles.brandSubtitle}>
-            CUSTOMER CONCIERGE DESK
+          <AppText variant="caption" color="#F5C2C4" style={styles.brandSubtitle}>
+            CUSTOMER DESK
           </AppText>
         </View>
         <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle}>
           Get in Touch
         </AppText>
         <AppText variant="body" color="#CBD5E1" style={styles.headerSubtitle}>
-          Need property guidance, architectural advisory, or contract details? Submit your enquiry below.
+          Need help with properties, building design, or agreements? Send us your enquiry. We are here to help you.
         </AppText>
       </View>
 
-      {/* Property Context Banner (if navigated from details) */}
-      {route.params?.propertyTitle || route.params?.propertyId ? (
-        <View style={styles.contextCard}>
-          <View style={styles.contextIconCircle}>
-            <Icon name="building" size={18} color={colors.primary} />
-          </View>
-          <View style={styles.contextTextWrap}>
-            <AppText variant="caption" color={colors.primary} style={styles.contextTag}>
-              INQUIRING ABOUT
-            </AppText>
-            <AppText variant="label" color={colors.ink} numberOfLines={1}>
-              {route.params.propertyTitle || `Property ID: ${route.params.propertyId}`}
-            </AppText>
-            {route.params.location ? (
-              <AppText variant="caption" color={colors.muted} numberOfLines={1}>
-                {route.params.location}
-              </AppText>
-            ) : null}
-            {route.params.price ? (
-              <AppText variant="caption" color={colors.primary} style={{ fontWeight: '700', marginTop: 2 }}>
-                ₹{route.params.price.toLocaleString('en-IN')}{route.params.listingType === 'LEASE' ? ' (Lease)' : ' / month'}
-              </AppText>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: insets.bottom + spacing.xl,
+        }}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled={true}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}>
 
-      {/* Main Enquiry Form */}
-      <Card style={styles.formCard}>
-        {errorMessage ? (
-          <View style={styles.errorBox}>
-            <Icon name="alert" size={18} color={colors.error} />
-            <AppText variant="caption" color={colors.error} style={styles.errorText}>
-              {errorMessage}
-            </AppText>
+        {/* Property Context Banner (if navigated from details) */}
+        {route.params?.propertyTitle || route.params?.propertyId ? (
+          <View style={styles.contextCard}>
+            <View style={styles.contextIconCircle}>
+              <Icon name="building" size={18} color={colors.primary} />
+            </View>
+            <View style={styles.contextTextWrap}>
+              <AppText variant="caption" color={colors.primary} style={styles.contextTag}>
+                INQUIRING ABOUT
+              </AppText>
+              <AppText variant="label" color={colors.ink} numberOfLines={1}>
+                {route.params.propertyTitle || `Property ID: ${route.params.propertyId}`}
+              </AppText>
+              {route.params.location ? (
+                <AppText variant="caption" color={colors.muted} numberOfLines={1}>
+                  {route.params.location}
+                </AppText>
+              ) : null}
+              {route.params.price ? (
+                <AppText variant="caption" color={colors.primary} style={{ fontWeight: '700', marginTop: 2 }}>
+                  ₹{route.params.price.toLocaleString('en-IN')}{route.params.listingType === 'LEASE' ? ' (Lease)' : ' / month'}
+                </AppText>
+              ) : null}
+            </View>
           </View>
         ) : null}
 
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionIconWrap}>
-            <Icon name="mail" size={16} color={colors.primary} />
+        {/* Main Enquiry Form */}
+        <Card style={styles.formCard}>
+          {errorMessage ? (
+            <View style={styles.errorBox}>
+              <Icon name="alert" size={18} color={colors.error} />
+              <AppText variant="caption" color={colors.error} style={styles.errorText}>
+                {errorMessage}
+              </AppText>
+            </View>
+          ) : null}
+
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionIconWrap}>
+              <Icon name="mail" size={16} color={colors.primary} />
+            </View>
+            <AppText variant="subheading" color={colors.ink} style={styles.sectionTitle}>
+              Your Contact Information
+            </AppText>
           </View>
-          <AppText variant="subheading" color={colors.ink} style={styles.sectionTitle}>
-            Your Contact Information
-          </AppText>
-        </View>
 
-        <TextField
-          label="Your Full Name"
-          required
-          placeholder="e.g. Arun Kumar"
-          value={form.name}
-          onChangeText={t => {
-            setForm(f => ({ ...f, name: t }));
-            if (errors.name) setErrors(e => ({ ...e, name: undefined }));
-          }}
-          error={errors.name}
-        />
-
-        <TextField
-          label="Mobile Phone Number"
-          required
-          placeholder="10-digit mobile number"
-          keyboardType="phone-pad"
-          maxLength={10}
-          value={form.phone}
-          onChangeText={t => {
-            setForm(f => ({ ...f, phone: t.replace(/\D/g, '').slice(0, 10) }));
-            if (errors.phone) setErrors(e => ({ ...e, phone: undefined }));
-          }}
-          error={errors.phone}
-        />
-
-        <TextField
-          label="Email Address"
-          required
-          placeholder="e.g. arun@gmail.com"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          value={form.email}
-          onChangeText={t => {
-            setForm(f => ({ ...f, email: t }));
-            if (errors.email) setErrors(e => ({ ...e, email: undefined }));
-          }}
-          error={errors.email}
-        />
-
-        <TextField
-          label="City / Preferred Location"
-          required
-          placeholder="e.g. Bengaluru, Coimbatore, Chennai"
-          value={form.city}
-          onChangeText={t => {
-            setForm(f => ({ ...f, city: t }));
-            if (errors.city) setErrors(e => ({ ...e, city: undefined }));
-          }}
-          error={errors.city}
-        />
-
-        {/* Property Type Selection Chips */}
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Property Type <AppText color={colors.error}>*</AppText>
-        </AppText>
-        <View style={styles.topicRow}>
-          {PROPERTY_TYPE_OPTIONS.map(pt => {
-            const active = form.propertyType === pt;
-            return (
-              <Pressable
-                key={pt}
-                style={[styles.topicChip, active && styles.topicChipActive]}
-                onPress={() => {
-                  setForm(f => ({ ...f, propertyType: pt as typeof f.propertyType }));
-                  if (errors.propertyType) setErrors(e => ({ ...e, propertyType: undefined }));
-                }}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
-                  {pt}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-        {(form.propertyType as string) === 'Other' ? (
           <TextField
-            label="Specify Property Type"
+            label="Your Full Name"
             required
-            placeholder="e.g. Penthouse, Farmhouse, Duplex"
-            value={customPropertyType}
+            placeholder="e.g. Arun Kumar"
+            value={form.name}
             onChangeText={t => {
-              setCustomPropertyType(t);
-              if (errors.propertyType) setErrors(e => ({ ...e, propertyType: undefined }));
+              setForm(f => ({ ...f, name: t }));
+              if (errors.name) setErrors(e => ({ ...e, name: undefined }));
             }}
-            error={errors.propertyType}
+            error={errors.name}
           />
-        ) : errors.propertyType ? (
-          <AppText variant="caption" color={colors.error} style={{ marginTop: -8, marginBottom: spacing.sm }}>
-            {errors.propertyType}
+
+          <TextField
+            label="Mobile Phone Number"
+            required
+            placeholder="10-digit mobile number"
+            keyboardType="phone-pad"
+            maxLength={10}
+            value={form.phone}
+            onChangeText={t => {
+              setForm(f => ({ ...f, phone: t.replace(/\D/g, '').slice(0, 10) }));
+              if (errors.phone) setErrors(e => ({ ...e, phone: undefined }));
+            }}
+            error={errors.phone}
+          />
+
+          <TextField
+            label="Email Address"
+            required
+            placeholder="e.g. arun@gmail.com"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            value={form.email}
+            onChangeText={t => {
+              setForm(f => ({ ...f, email: t }));
+              if (errors.email) setErrors(e => ({ ...e, email: undefined }));
+            }}
+            error={errors.email}
+          />
+
+          <TextField
+            label="City / Preferred Location"
+            required
+            placeholder="e.g. Bengaluru, Coimbatore, Chennai"
+            value={form.city}
+            onChangeText={t => {
+              setForm(f => ({ ...f, city: t }));
+              if (errors.city) setErrors(e => ({ ...e, city: undefined }));
+            }}
+            error={errors.city}
+          />
+
+          {/* Property Type Selection Chips */}
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Property Type <AppText color={colors.error}>*</AppText>
           </AppText>
-        ) : null}
-
-        <TextField
-          label="Monthly Budget (₹)"
-          placeholder="Enter budget"
-          keyboardType="numeric"
-          value={form.monthlyBudget}
-          onChangeText={t => {
-            const clean = t.replace(/\D/g, '');
-            setForm(f => ({ ...f, monthlyBudget: clean }));
-            if (errors.monthlyBudget) setErrors(e => ({ ...e, monthlyBudget: undefined }));
-          }}
-          error={errors.monthlyBudget}
-        />
-
-        <TextField
-          label="Preferred Move-in Date"
-          placeholder="YYYY-MM-DD"
-          pickerMode="date"
-          value={form.moveInDate}
-          onChangeText={t => {
-            setForm(f => ({ ...f, moveInDate: t }));
-            if (errors.moveInDate) setErrors(e => ({ ...e, moveInDate: undefined }));
-          }}
-          error={errors.moveInDate}
-        />
-
-        {/* Bedroom Preference (Optional) */}
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Bedroom Preference
-        </AppText>
-        <View style={styles.topicRow}>
-          {BEDROOM_OPTIONS.map(opt => {
-            const active = form.bedroomPreference === opt;
-            return (
-              <Pressable
-                key={opt}
-                style={[styles.topicChip, active && styles.topicChipActive]}
-                onPress={() => setForm(f => ({ ...f, bedroomPreference: active ? '' : opt }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
-                  {opt === 'NO_PREFERENCE' ? 'No Preference' : opt}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <TextField
-          label="Number of Occupants"
-          placeholder="e.g. 2"
-          keyboardType="number-pad"
-          maxLength={2}
-          value={form.numberOfOccupants}
-          onChangeText={t => setForm(f => ({ ...f, numberOfOccupants: t.replace(/\D/g, '') }))}
-        />
-
-        {/* Preferred For (Optional) */}
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Preferred For
-        </AppText>
-        <View style={styles.topicRow}>
-          {PREFERRED_FOR_OPTIONS.map(opt => {
-            const active = form.preferredFor === opt;
-            return (
-              <Pressable
-                key={opt}
-                style={[styles.topicChip, active && styles.topicChipActive]}
-                onPress={() => setForm(f => ({ ...f, preferredFor: active ? '' : opt }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
-                  {opt.charAt(0) + opt.slice(1).toLowerCase()}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Preferred Contact Method (Optional) */}
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Preferred Contact Method
-        </AppText>
-        <View style={styles.topicRow}>
-          {CONTACT_METHOD_OPTIONS.map(opt => {
-            const active = form.preferredContactMethod === opt;
-            return (
-              <Pressable
-                key={opt}
-                style={[styles.topicChip, active && styles.topicChipActive]}
-                onPress={() => setForm(f => ({ ...f, preferredContactMethod: active ? '' : opt }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
-                  {opt.charAt(0) + opt.slice(1).toLowerCase()}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Message */}
-
-        <TextField
-          label="Detailed Message or Questions"
-          required
-          placeholder="Describe your requirements, preferred plot dimensions, or question..."
-          multiline
-          numberOfLines={4}
-          value={form.message}
-          onChangeText={t => {
-            setForm(f => ({ ...f, message: t }));
-            if (errors.message) setErrors(e => ({ ...e, message: undefined }));
-          }}
-          error={errors.message}
-        />
-
-        <Button
-          label={submitting ? 'Submitting Message...' : 'Submit Enquiry'}
-          loading={submitting}
-          disabled={submitting}
-          style={styles.submitBtn}
-          onPress={handleSubmit}
-        />
-      </Card>
-
-      {/* Immediate Phone Help Card */}
-      <Card style={styles.callCard}>
-        <View style={styles.callRow}>
-          <View style={styles.callIconWrap}>
-            <Icon name="phone" size={18} color={colors.primary} />
+          <View style={styles.topicRow}>
+            {PROPERTY_TYPE_OPTIONS.map(pt => {
+              const active = form.propertyType === pt;
+              return (
+                <Pressable
+                  key={pt}
+                  style={[styles.topicChip, active && styles.topicChipActive]}
+                  onPress={() => {
+                    setForm(f => ({ ...f, propertyType: pt as typeof f.propertyType }));
+                    if (errors.propertyType) setErrors(e => ({ ...e, propertyType: undefined }));
+                  }}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
+                    {pt}
+                  </AppText>
+                </Pressable>
+              );
+            })}
           </View>
-          <View style={styles.callTextCol}>
-            <AppText variant="label" color={colors.ink}>
-              Need instant answers?
+          {(form.propertyType as string) === 'Other' ? (
+            <TextField
+              label="Specify Property Type"
+              required
+              placeholder="e.g. Penthouse, Farmhouse, Duplex"
+              value={customPropertyType}
+              onChangeText={t => {
+                setCustomPropertyType(t);
+                if (errors.propertyType) setErrors(e => ({ ...e, propertyType: undefined }));
+              }}
+              error={errors.propertyType}
+            />
+          ) : errors.propertyType ? (
+            <AppText variant="caption" color={colors.error} style={{ marginTop: -8, marginBottom: spacing.sm }}>
+              {errors.propertyType}
             </AppText>
-            <AppText variant="caption" color={colors.muted}>
-              Reach our customer desk directly during business hours.
-            </AppText>
+          ) : null}
+
+          <TextField
+            label="Monthly Budget (₹)"
+            placeholder="Enter budget"
+            keyboardType="numeric"
+            value={form.monthlyBudget}
+            onChangeText={t => {
+              const clean = t.replace(/\D/g, '');
+              setForm(f => ({ ...f, monthlyBudget: clean }));
+              if (errors.monthlyBudget) setErrors(e => ({ ...e, monthlyBudget: undefined }));
+            }}
+            error={errors.monthlyBudget}
+          />
+
+          <TextField
+            label="Preferred Move-in Date"
+            placeholder="YYYY-MM-DD"
+            pickerMode="date"
+            value={form.moveInDate}
+            onChangeText={t => {
+              setForm(f => ({ ...f, moveInDate: t }));
+              if (errors.moveInDate) setErrors(e => ({ ...e, moveInDate: undefined }));
+            }}
+            error={errors.moveInDate}
+          />
+
+          {/* Bedroom Preference (Optional) */}
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Bedroom Preference
+          </AppText>
+          <View style={styles.topicRow}>
+            {BEDROOM_OPTIONS.map(opt => {
+              const active = form.bedroomPreference === opt;
+              return (
+                <Pressable
+                  key={opt}
+                  style={[styles.topicChip, active && styles.topicChipActive]}
+                  onPress={() => setForm(f => ({ ...f, bedroomPreference: active ? '' : opt }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
+                    {opt === 'NO_PREFERENCE' ? 'No Preference' : opt}
+                  </AppText>
+                </Pressable>
+              );
+            })}
           </View>
-          <Pressable
-            style={styles.callNowBtn}
-            onPress={handleCallSupport}
-            accessibilityRole="button"
-            accessibilityLabel="Call support phone directly">
-            <AppText variant="caption" color={colors.white} style={styles.callNowText}>
-              Call Us
-            </AppText>
-          </Pressable>
-        </View>
-      </Card>
+
+          <TextField
+            label="Number of Occupants"
+            placeholder="e.g. 2"
+            keyboardType="number-pad"
+            maxLength={2}
+            value={form.numberOfOccupants}
+            onChangeText={t => setForm(f => ({ ...f, numberOfOccupants: t.replace(/\D/g, '') }))}
+          />
+
+          {/* Preferred For (Optional) */}
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Preferred For
+          </AppText>
+          <View style={styles.topicRow}>
+            {PREFERRED_FOR_OPTIONS.map(opt => {
+              const active = form.preferredFor === opt;
+              return (
+                <Pressable
+                  key={opt}
+                  style={[styles.topicChip, active && styles.topicChipActive]}
+                  onPress={() => setForm(f => ({ ...f, preferredFor: active ? '' : opt }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
+                    {opt.charAt(0) + opt.slice(1).toLowerCase()}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Preferred Contact Method (Optional) */}
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Preferred Contact Method
+          </AppText>
+          <View style={styles.topicRow}>
+            {CONTACT_METHOD_OPTIONS.map(opt => {
+              const active = form.preferredContactMethod === opt;
+              return (
+                <Pressable
+                  key={opt}
+                  style={[styles.topicChip, active && styles.topicChipActive]}
+                  onPress={() => setForm(f => ({ ...f, preferredContactMethod: active ? '' : opt }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.topicChipText}>
+                    {opt.charAt(0) + opt.slice(1).toLowerCase()}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Message */}
+
+          <TextField
+            label="Detailed Message or Questions"
+            required
+            placeholder="Describe your requirements, preferred plot dimensions, or question..."
+            multiline
+            numberOfLines={4}
+            value={form.message}
+            onChangeText={t => {
+              setForm(f => ({ ...f, message: t }));
+              if (errors.message) setErrors(e => ({ ...e, message: undefined }));
+            }}
+            error={errors.message}
+          />
+
+          <Button
+            label={submitting ? 'Submitting Message...' : 'Submit Enquiry'}
+            loading={submitting}
+            disabled={submitting}
+            style={styles.submitBtn}
+            onPress={handleSubmit}
+          />
+        </Card>
+
+        {/* Immediate Phone Help Card */}
+        <Card style={styles.callCard}>
+          <View style={styles.callRow}>
+            <View style={styles.callIconWrap}>
+              <Icon name="phone" size={18} color={colors.primary} />
+            </View>
+            <View style={styles.callTextCol}>
+              <AppText variant="label" color={colors.ink}>
+                Need instant answers?
+              </AppText>
+              <AppText variant="caption" color={colors.muted}>
+                Reach our customer desk directly during business hours.
+              </AppText>
+            </View>
+            <Pressable
+              style={styles.callNowBtn}
+              onPress={handleCallSupport}
+              accessibilityRole="button"
+              accessibilityLabel="Call support phone directly">
+              <AppText variant="caption" color={colors.white} style={styles.callNowText}>
+                Call Us
+              </AppText>
+            </Pressable>
+          </View>
+        </Card>
+      </ScrollView>
     </Screen>
   );
 }
@@ -590,8 +602,6 @@ export function EnquiryScreen() {
 const styles = StyleSheet.create({
   header: {
     backgroundColor: '#17365D',
-    marginHorizontal: -spacing.lg,
-    marginBottom: spacing.lg,
     paddingHorizontal: spacing.lg,
     paddingBottom: 20,
     borderBottomLeftRadius: 24,
@@ -617,16 +627,16 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: radius.pill,
-    backgroundColor: '#D4A843',
+    backgroundColor: '#940106',
   },
   brandSubtitle: {
     fontWeight: '800',
     letterSpacing: 0.9,
-    fontSize: 10.5,
+    fontSize: 10,
   },
   headerTitle: {
     marginBottom: 6,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   headerSubtitle: {
     lineHeight: 19,

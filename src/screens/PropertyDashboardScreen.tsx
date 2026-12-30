@@ -14,7 +14,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sessionStore, deleteCustomerAccount, logoutUser } from '../api/auth';
@@ -44,7 +44,7 @@ import { useAsync } from '../hooks/useAsync';
 import { colors, radius, spacing, useThemeContext } from '../theme';
 import type { Property, RentListingType, RentProperty } from '../types/api';
 import type { RootStackParamList } from '../types/navigation';
-import { formatCurrency } from '../utils/format';
+import { formatCurrency, formatSqft } from '../utils/format';
 import { toApiError } from '../api/errors';
 import { getCoverImageMedia } from '../utils/media';
 import { RENT_CARD_BASE64, LEASE_CARD_BASE64, POST_PROPERTY_CARD_BASE64 } from '../assets/cardImagesBase64';
@@ -88,6 +88,7 @@ export function PropertyDashboardScreen() {
   const CARD_WIDTH = screenWidth - spacing.lg * 2;
   const insets = useSafeAreaInsets();
   const nav = useNavigation<Nav>();
+  const isFocused = useIsFocused();
   const { activeTheme } = useThemeContext();
   const [session, setSession] = useState(sessionStore.getSession());
   const [showWelcomePopup, setShowWelcomePopup] = useState(false);
@@ -216,8 +217,12 @@ export function PropertyDashboardScreen() {
     });
   }, []);
 
-  // Trigger welcome popup 2 seconds after mounting if authenticated
+  // Trigger welcome popup 2 seconds after mounting if authenticated and screen is focused
   useEffect(() => {
+    if (!isFocused) {
+      setShowWelcomePopup(false);
+      return;
+    }
     if (session?.user && (!sessionPopupShown || sessionStore.getPendingWelcome())) {
       const timer = setTimeout(() => {
         if (sessionStore.isAuthenticated()) {
@@ -228,7 +233,7 @@ export function PropertyDashboardScreen() {
       }, 2000);
       return () => clearTimeout(timer);
     }
-  }, [session]);
+  }, [session, isFocused]);
 
   const {
     data: sales,
@@ -305,6 +310,31 @@ export function PropertyDashboardScreen() {
   }, [rentals, searchQuery, quickFilter]);
 
   const isSearching = searchQuery.trim().length > 0 || quickFilter !== 'ALL';
+
+  const liveSearchResults = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return [];
+    return (rentals ?? [])
+      .filter(p => {
+        if (!isPropertyAvailableForCustomer(p)) return false;
+        if ((p.listingType || p.rentLeaseType)?.toUpperCase() !== 'LEASE') return false;
+        const bhk = (p.bedroomType || '').toLowerCase();
+        const propType = (p.propertyType || '').toLowerCase();
+        const area = (p.area || '').toLowerCase();
+        const city = (p.city || '').toLowerCase();
+        const about = (p.aboutProperty || '').toLowerCase();
+        const listing = (p.listingType || p.rentLeaseType || '').toLowerCase();
+        return (
+          bhk.includes(q) ||
+          propType.includes(q) ||
+          area.includes(q) ||
+          city.includes(q) ||
+          about.includes(q) ||
+          listing.includes(q)
+        );
+      })
+      .slice(0, 8);
+  }, [rentals, searchQuery]);
 
   // Handle Logout safely
   const handleLogout = async () => {
@@ -519,6 +549,123 @@ export function PropertyDashboardScreen() {
           </View>
         </View>
       </Animated.View>
+
+      {searchQuery.trim().length > 0 ? (
+        <View style={styles.liveSearchPanel}>
+          <View style={styles.liveSearchHeader}>
+            <AppText variant="caption" color="#475569" style={styles.liveSearchCount}>
+              {liveSearchResults.length > 0
+                ? `${liveSearchResults.length} matching propert${liveSearchResults.length === 1 ? 'y' : 'ies'}`
+                : 'No matching properties'}
+            </AppText>
+            {liveSearchResults.length > 0 ? (
+              <Pressable
+                onPress={() => {
+                  const q = searchQuery.trim();
+                  setSearchQuery('');
+                  nav.navigate('Tabs', { screen: 'LeaseTab', params: { searchQuery: q } } as any);
+                }}
+                hitSlop={6}
+                accessibilityRole="button">
+                <AppText variant="caption" color="#17365D" style={styles.liveSearchSeeAll}>
+                  See all →
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+          {liveSearchResults.length === 0 ? (
+            <View style={styles.liveSearchEmpty}>
+              <AppText variant="caption" color="#64748B">
+                No properties found for &ldquo;{searchQuery.trim()}&rdquo;
+              </AppText>
+            </View>
+          ) : (
+            <ScrollView
+              style={styles.liveSearchScroll}
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled>
+              {liveSearchResults.map((item, idx) => {
+                const directImage = Array.isArray(item.imageUrls) && item.imageUrls.length > 0
+                  ? item.imageUrls[0]
+                  : undefined;
+                const rawMedia = Array.isArray(item.media) && item.media.length > 0
+                  ? item.media
+                  : Array.isArray((item as any).mediaFiles) && (item as any).mediaFiles.length > 0
+                    ? (item as any).mediaFiles
+                    : [];
+                const coverMedia = getCoverImageMedia(rawMedia);
+                const resolvedFromMedia = rentMediaUrl(
+                  coverMedia?.fileUrl ||
+                  coverMedia?.mediaUrl ||
+                  coverMedia?.url ||
+                  coverMedia?.path ||
+                  coverMedia?.filePath,
+                );
+                const imgUrl = (directImage ? rentMediaUrl(directImage) : resolvedFromMedia) || '';
+                const isLease = (item.listingType || item.rentLeaseType)?.toUpperCase() === 'LEASE';
+                const rawPrice = isLease ? item.leaseAmount : item.monthlyRent;
+                const price = typeof rawPrice === 'number' && rawPrice > 0 ? rawPrice : 0;
+                const priceText = price > 0 ? formatCurrency(price) : '';
+                const locationText = [item.area, item.city].filter(Boolean).join(', ') || 'Verified Location';
+                const bhk = item.bedroomType || 'Residential';
+                const rawTitle = (item.aboutProperty || '').trim();
+                const title =
+                  rawTitle && rawTitle.length <= 42
+                    ? rawTitle
+                    : `${bhk} ${item.propertyType || 'Property'}`;
+
+                return (
+                  <Pressable
+                    key={`${item.id}-${idx}`}
+                    style={({ pressed }) => [
+                      styles.liveSearchRow,
+                      idx === liveSearchResults.length - 1 && { borderBottomWidth: 0 },
+                      pressed && { backgroundColor: '#F8FAFC' },
+                    ]}
+                    onPress={() => {
+                      setSearchQuery('');
+                      nav.navigate('RentDetail', {
+                        id: item.id,
+                        listingType: (item.listingType as RentListingType) || (isLease ? 'LEASE' : 'RENT'),
+                        initialImageUrl: imgUrl || undefined,
+                      });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${title}, ${locationText}`}>
+                    <RemoteImage
+                      uri={imgUrl}
+                      fallbackText=""
+                      showLoadingText={false}
+                      style={styles.liveSearchThumb}
+                      aspectRatio={1}
+                    />
+                    <View style={styles.liveSearchInfo}>
+                      <AppText variant="label" color="#0F172A" numberOfLines={1} style={styles.liveSearchTitle}>
+                        {title}
+                      </AppText>
+                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                        {locationText}
+                      </AppText>
+                    </View>
+                    <View style={styles.liveSearchRight}>
+                      <View style={[styles.liveSearchTypeBadge, isLease ? styles.badgePillLease : styles.badgePillRent]}>
+                        <AppText variant="caption" color="#FFFFFF" style={styles.liveSearchTypeText}>
+                          {isLease ? 'LEASE' : 'RENT'}
+                        </AppText>
+                      </View>
+                      {priceText ? (
+                        <AppText variant="caption" color="#17365D" style={styles.liveSearchPrice}>
+                          {priceText}
+                        </AppText>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
+      ) : null}
 
       <Screen
         scroll={true}
@@ -917,19 +1064,20 @@ export function PropertyDashboardScreen() {
 
                 const imgUrl = mediaUrl || '';
                 const isLease = (item.listingType || item.rentLeaseType)?.toUpperCase() === 'LEASE';
-                const rawPrice = isLease ? item.leaseAmount : item.monthlyRent;
-                const price = typeof rawPrice === 'number' && rawPrice > 0 ? rawPrice : 0;
+                const rawPrice = isLease
+                  ? item.leaseAmount || item.depositAmount || (item as any).securityDeposit || item.monthlyRent
+                  : item.monthlyRent || item.depositAmount || (item as any).securityDeposit || item.leaseAmount;
+                const numericPrice = Number(rawPrice);
+                const price = Number.isFinite(numericPrice) && numericPrice > 0 ? numericPrice : 0;
                 const priceText = price > 0 ? formatCurrency(price) : '';
-                const locationText = [item.area, item.city].filter(Boolean).join(', ') || 'Verified Location';
-                const bhk = item.bedroomType || 'Residential';
+                const locationText = [item.area, item.city].filter(Boolean).join(', ') || 'Bengaluru';
+                const bhkLabel = item.bedroomType || (item.noOfBedrooms ? `${item.noOfBedrooms} BHK` : null);
                 const rawTitle = (item.aboutProperty || '').trim();
                 const title =
                   rawTitle && rawTitle.length <= 42
                     ? rawTitle
-                    : `${bhk} ${item.propertyType || 'Lease Home'}`;
-                const baths = item.bathrooms ? `${item.bathrooms} Bath` : null;
-                const sqft = item.builtUpArea ? `${item.builtUpArea} sqft` : null;
-                const cardWidth = Math.min(Math.max(screenWidth - 76, 260), 296);
+                    : `${bhkLabel || 'Residential'} ${item.propertyType || 'Lease Home'}`;
+                const cardWidth = Math.min(Math.max(screenWidth - 56, 280), 320);
 
                 return (
                   <Card
@@ -952,14 +1100,22 @@ export function PropertyDashboardScreen() {
                         aspectRatio={16 / 10}
                       />
 
-                      {/* Category Pill: InfoNest Navy (Rent) / Teal (Lease) */}
-                      <View style={[styles.badgePill, isLease ? styles.badgePillLease : styles.badgePillRent]}>
-                        <AppText
-                          variant="caption"
-                          color="#FFFFFF"
-                          style={styles.badgePillText}>
-                          {'FOR LEASE'}
-                        </AppText>
+                      {/* Category Pill + Verified Pill */}
+                      <View style={styles.leftImageBadges}>
+                        <View style={[styles.badgePill, isLease ? styles.badgePillLease : styles.badgePillRent]}>
+                          <AppText
+                            variant="caption"
+                            color="#FFFFFF"
+                            style={styles.badgePillText}>
+                            {isLease ? 'FOR LEASE' : 'FOR RENT'}
+                          </AppText>
+                        </View>
+                        <View style={styles.verifiedGlassTag}>
+                          <Icon name="shield" size={10} color="#FFFFFF" />
+                          <AppText variant="caption" color="#FFFFFF" style={styles.verifiedGlassText}>
+                            Verified
+                          </AppText>
+                        </View>
                       </View>
 
                       {/* Animated Watchlist Heart Button */}
@@ -971,6 +1127,16 @@ export function PropertyDashboardScreen() {
                             title,
                             price,
                             location: locationText,
+                            propertyType: item.propertyType,
+                            bedroomType: item.bedroomType,
+                            areaSqft: item.areaSqft,
+                            noOfBedrooms: item.noOfBedrooms,
+                            noOfBathrooms: item.noOfBathrooms,
+                            furnishingType: item.furnishingType,
+                            city: item.city,
+                            mediaCount: rawMedia.length,
+                            amenities: item.amenities,
+                            isPremium: isLease,
                             imageUrl: imgUrl,
                             addedAt: new Date().toISOString(),
                           }}
@@ -978,31 +1144,39 @@ export function PropertyDashboardScreen() {
                           iconSize={16}
                         />
                       </View>
+
+                      {/* Bottom Location & Photo Count Pills */}
+                      <View style={styles.bottomImageBadges}>
+                        <View style={styles.imageDarkPill}>
+                          <Icon name="mapPin" size={11} color="#FFFFFF" />
+                          <AppText variant="caption" color="#FFFFFF" style={styles.imageDarkPillText} numberOfLines={1}>
+                            {item.city || locationText}
+                          </AppText>
+                        </View>
+                        {rawMedia.length > 0 ? (
+                          <View style={styles.imageDarkPill}>
+                            <Icon name="image" size={11} color="#FFFFFF" />
+                            <AppText variant="caption" color="#FFFFFF" style={styles.imageDarkPillText}>
+                              {rawMedia.length}
+                            </AppText>
+                          </View>
+                        ) : null}
+                      </View>
                     </View>
 
-                    {/* Clean Architectural Card Information */}
+                    {/* Clean Architectural Card Information (consistent with Explore) */}
                     <View style={styles.cardContent}>
                       {/* Price First + Arrow Action */}
                       <View style={styles.cardTitleRow}>
                         <View style={styles.cardPriceRow}>
-                          <AppText variant="h2" color="#17365D" style={styles.cardPriceValue}>
+                          <AppText variant="h2" color="#17365D" style={styles.cardPriceValue} numberOfLines={1}>
                             {priceText}
                           </AppText>
-                          {price > 0 ? (
-                            <AppText variant="caption" color="#64748B" style={styles.cardPriceUnit}>
-                              {isLease ? ' / lease' : ' / mo'}
-                            </AppText>
-                          ) : null}
                         </View>
                         <View style={styles.cardArrowCircle}>
                           <Icon name="arrowRight" size={14} color="#17365D" strokeWidth={2.3} />
                         </View>
                       </View>
-
-                      {/* Property Title */}
-                      <AppText variant="h3" color="#0F172A" style={styles.cardTitle} numberOfLines={1}>
-                        {title}
-                      </AppText>
 
                       {/* Location Row */}
                       <View style={styles.cardLocRow}>
@@ -1012,30 +1186,43 @@ export function PropertyDashboardScreen() {
                         </AppText>
                       </View>
 
-                      {/* Spec Chips Row: BHK | Bath | Sqft */}
-                      <View style={styles.cardSpecsRow}>
-                        <View style={styles.specChip}>
-                          <Icon name="bed" size={12} color="#17365D" />
-                          <AppText variant="caption" color="#17365D" style={styles.specText}>
-                            {bhk}
+                      {/* 3-Column Spec Strip: Config | Built-up Area | Furnishing */}
+                      <View style={styles.nbSpecStrip}>
+                        <View style={styles.nbSpecCol}>
+                          <View style={styles.nbSpecIconRow}>
+                            <Icon name="bed" size={12} color="#17365D" />
+                            <AppText variant="label" color="#17365D" numberOfLines={1}>
+                              {bhkLabel || item.propertyType || 'Home'}
+                            </AppText>
+                          </View>
+                          <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                            Config
                           </AppText>
                         </View>
-                        {baths ? (
-                          <View style={styles.specChip}>
-                            <Icon name="bath" size={12} color="#17365D" />
-                            <AppText variant="caption" color="#17365D" style={styles.specText}>
-                              {baths}
+                        <View style={styles.nbSpecDivider} />
+                        <View style={styles.nbSpecCol}>
+                          <View style={styles.nbSpecIconRow}>
+                            <Icon name="maximize" size={11} color="#0F172A" />
+                            <AppText variant="label" color="#0F172A" numberOfLines={1}>
+                              {item.areaSqft ? formatSqft(item.areaSqft) : 'Standard'}
                             </AppText>
                           </View>
-                        ) : null}
-                        {sqft ? (
-                          <View style={styles.specChip}>
-                            <Icon name="maximize" size={12} color="#17365D" />
-                            <AppText variant="caption" color="#17365D" style={styles.specText}>
-                              {sqft}
+                          <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                            Built-up Area
+                          </AppText>
+                        </View>
+                        <View style={styles.nbSpecDivider} />
+                        <View style={styles.nbSpecCol}>
+                          <View style={styles.nbSpecIconRow}>
+                            <Icon name="home" size={11} color="#0F172A" />
+                            <AppText variant="label" color="#0F172A" numberOfLines={1}>
+                              {item.furnishingType || 'Standard'}
                             </AppText>
                           </View>
-                        ) : null}
+                          <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                            Furnishing
+                          </AppText>
+                        </View>
                       </View>
 
                       <View style={styles.cardDivider} />
@@ -1746,6 +1933,87 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  liveSearchPanel: {
+    marginHorizontal: spacing.md,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 5,
+    overflow: 'hidden',
+  },
+  liveSearchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  liveSearchCount: {
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  liveSearchSeeAll: {
+    fontWeight: '800',
+    fontSize: 12,
+  },
+  liveSearchEmpty: {
+    padding: spacing.md,
+    alignItems: 'center',
+  },
+  liveSearchScroll: {
+    maxHeight: 280,
+  },
+  liveSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  liveSearchThumb: {
+    width: 46,
+    height: 46,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+  },
+  liveSearchInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  liveSearchTitle: {
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  liveSearchRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  liveSearchTypeBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  liveSearchTypeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  liveSearchPrice: {
+    fontWeight: '800',
+    fontSize: 11,
+  },
   heroSection: {
     paddingTop: spacing.sm,
     paddingBottom: spacing.sm,
@@ -2057,10 +2325,15 @@ const styles = StyleSheet.create({
   cardImage: {
     width: '100%',
   },
-  badgePill: {
+  leftImageBadges: {
     position: 'absolute',
     top: 12,
     left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  badgePill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
@@ -2069,6 +2342,41 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 4,
     elevation: 3,
+  },
+  verifiedGlassTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  verifiedGlassText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  bottomImageBadges: {
+    position: 'absolute',
+    bottom: 10,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  imageDarkPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  imageDarkPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   badgePillRent: {
     backgroundColor: '#17365D',
@@ -2139,6 +2447,32 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: '#E2E8F0',
     marginVertical: 10,
+  },
+  nbSpecStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+  },
+  nbSpecCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 4,
+  },
+  nbSpecDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: '#E2E8F0',
+  },
+  nbSpecIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   cardSpecsRow: {
     flexDirection: 'row',

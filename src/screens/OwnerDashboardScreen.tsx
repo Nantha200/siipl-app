@@ -92,7 +92,7 @@ export function OwnerDashboardScreen() {
                 OWNER DASHBOARD
               </AppText>
             </View>
-            <AppText variant="h1" color={colors.ink} style={styles.greetingTitle}>
+            <AppText variant="h2" color={colors.ink} style={styles.greetingTitle}>
               {session?.user?.name || 'Property Owner'}
             </AppText>
             <AppText variant="caption" color={colors.muted} style={styles.greetingSub}>
@@ -404,10 +404,10 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   ownerBadgeDot: {
-    width: 6,
-    height: 6,
+    width: 7,
+    height: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+    backgroundColor: '#940106',
   },
   ownerBadgeText: {
     fontWeight: '800',
@@ -415,9 +415,9 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   greetingTitle: {
-    fontWeight: '800',
-    fontSize: 22,
-    lineHeight: 26,
+    fontWeight: '900',
+    fontSize: 21,
+    lineHeight: 28,
     marginBottom: 2,
   },
   greetingSub: {

@@ -50,158 +50,158 @@ export function PropertyPostHubScreen() {
           List Your Property
         </AppText>
         <AppText variant="body" color="#E2E8F0" style={styles.headerSubtitle}>
-          Reach thousands of verified buyers and corporate tenants with zero hassle.
+          Share your property details with us, and our team will help you find the right buyers or tenants.
         </AppText>
       </View>
 
       <Screen keyboardAware={false} padded={false} contentContainerStyle={styles.scrollBody}>
 
-      {/* Account Status Banner */}
-      {session?.user?.role === 'OWNER' || session?.user?.role === 'ADMIN' ? (
-        <Card
-          style={styles.authStatusCard}
-          onPress={() => nav.navigate('OwnerListings')}>
-          <View style={styles.authStatusAvatar}>
-            <Icon name="check" size={16} color={colors.success} />
-          </View>
-          <View style={styles.authStatusCol}>
-            <AppText variant="caption" color={colors.muted}>
-              VERIFIED OWNER SESSION
-            </AppText>
-            <AppText variant="label" color={colors.ink}>
-              {session.user.email} (Owner Account)
-            </AppText>
-          </View>
-          <View style={styles.viewPortfolioTag}>
-            <AppText variant="caption" color={colors.primary} style={styles.viewPortfolioText}>
-              My Properties
-            </AppText>
-            <Icon name="chevronRight" size={14} color={colors.primary} />
-          </View>
-        </Card>
-      ) : session?.user?.role === 'CUSTOMER' ? (
-        <Card style={styles.authPromptCard}>
-          <View style={styles.authPromptRow}>
-            <View style={styles.authPromptIconCircle}>
-              <Icon name="check" size={18} color={colors.primary} />
+        {/* Account Status Banner */}
+        {session?.user?.role === 'OWNER' || session?.user?.role === 'ADMIN' ? (
+          <Card
+            style={styles.authStatusCard}
+            onPress={() => nav.navigate('OwnerListings')}>
+            <View style={styles.authStatusAvatar}>
+              <Icon name="check" size={16} color={colors.success} />
             </View>
-            <View style={styles.authPromptCol}>
-              <AppText variant="label" color={colors.ink}>
-                Listing as a Customer
-              </AppText>
+            <View style={styles.authStatusCol}>
               <AppText variant="caption" color={colors.muted}>
-                You can submit a property for lease. Our team will verify ownership before publishing.
+                VERIFIED OWNER SESSION
               </AppText>
-            </View>
-          </View>
-        </Card>
-      ) : (
-        <Card
-          style={styles.authPromptCard}
-          onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'Tabs' })}>
-          <View style={styles.authPromptRow}>
-            <View style={styles.authPromptIconCircle}>
-              <Icon name="shield" size={18} color={colors.primary} />
-            </View>
-            <View style={styles.authPromptCol}>
               <AppText variant="label" color={colors.ink}>
-                Owner Login Required
-              </AppText>
-              <AppText variant="caption" color={colors.muted}>
-                Sign in to your owner account to list and manage your properties.
+                {session.user.email} (Owner Account)
               </AppText>
             </View>
-            <Icon name="chevronRight" size={16} color={colors.muted} />
+            <View style={styles.viewPortfolioTag}>
+              <AppText variant="caption" color={colors.primary} style={styles.viewPortfolioText}>
+                My Properties
+              </AppText>
+              <Icon name="chevronRight" size={14} color={colors.primary} />
+            </View>
+          </Card>
+        ) : session?.user?.role === 'CUSTOMER' ? (
+          <Card style={styles.authPromptCard}>
+            <View style={styles.authPromptRow}>
+              <View style={styles.authPromptIconCircle}>
+                <Icon name="check" size={18} color={colors.primary} />
+              </View>
+              <View style={styles.authPromptCol}>
+                <AppText variant="label" color={colors.ink}>
+                  Listing as a Customer
+                </AppText>
+                <AppText variant="caption" color={colors.muted}>
+                  You can submit a property for lease. Our team will verify ownership before publishing.
+                </AppText>
+              </View>
+            </View>
+          </Card>
+        ) : (
+          <Card
+            style={styles.authPromptCard}
+            onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'Tabs' })}>
+            <View style={styles.authPromptRow}>
+              <View style={styles.authPromptIconCircle}>
+                <Icon name="shield" size={18} color={colors.primary} />
+              </View>
+              <View style={styles.authPromptCol}>
+                <AppText variant="label" color={colors.ink}>
+                  Owner Login Required
+                </AppText>
+                <AppText variant="caption" color={colors.muted}>
+                  Sign in to your owner account to list and manage your properties.
+                </AppText>
+              </View>
+              <Icon name="chevronRight" size={16} color={colors.muted} />
+            </View>
+            <View style={styles.authPromptBtnRow}>
+              <Button
+                label="Sign In as Owner"
+                variant="primary"
+                style={styles.authPromptDirectBtn}
+                onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'Tabs' })}
+              />
+              <Button
+                label="All Roles / Register"
+                variant="outline"
+                style={styles.authPromptPortalBtn}
+                onPress={() => nav.navigate('AuthPortal', { role: 'USER', initialTab: 'login' })}
+              />
+            </View>
+          </Card>
+        )}
+
+        {/* Option 1: Rent / Lease Out Property */}
+        <Card style={styles.card} onPress={() => handleNavigateSubmit('RentalSubmit')}>
+
+          <View style={styles.cardTopRow}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
+              <Icon name="key" size={24} color={colors.primary} />
+            </View>
+            <View style={styles.tagWrap}>
+              <View style={styles.featuredTag}>
+                <AppText variant="caption" color={colors.white} style={styles.featuredTagText}>
+                  MOST POPULAR
+                </AppText>
+              </View>
+            </View>
           </View>
-          <View style={styles.authPromptBtnRow}>
-            <Button
-              label="Sign In as Owner"
-              variant="primary"
-              style={styles.authPromptDirectBtn}
-              onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'Tabs' })}
-            />
-            <Button
-              label="All Roles / Register"
-              variant="outline"
-              style={styles.authPromptPortalBtn}
-              onPress={() => nav.navigate('AuthPortal', { role: 'USER', initialTab: 'login' })}
-            />
+
+          <View style={styles.titleArea}>
+            <AppText variant="subheading" color={colors.ink} style={styles.cardTitle}>
+              Lease Out Property
+            </AppText>
+            <AppText variant="caption" color={colors.primary} style={styles.categorySub}>
+              HOMES • APARTMENTS • VILLAS
+            </AppText>
           </View>
+
+          <AppText variant="body" color={colors.body} style={styles.desc}>
+            List your residential flat or independent villa for long-term lease. Enjoy verified tenant matching and agreement assistance.
+          </AppText>
+
+          <View style={styles.benefitList}>
+            <View style={styles.benefitItem}>
+              <View style={styles.benefitCheckCircle}>
+                <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
+              </View>
+              <AppText variant="caption" color={colors.body} style={styles.benefitText}>
+                Verified background checks on prospective tenants
+              </AppText>
+            </View>
+            <View style={styles.benefitItem}>
+              <View style={styles.benefitCheckCircle}>
+                <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
+              </View>
+              <AppText variant="caption" color={colors.body} style={styles.benefitText}>
+                Assistance with digital lease agreements
+              </AppText>
+            </View>
+          </View>
+
+          <Button
+            label="List for Property"
+            variant="primary"
+            style={styles.actionBtn}
+            onPress={() => handleNavigateSubmit('RentalSubmit')}
+          />
         </Card>
-      )}
 
-      {/* Option 1: Rent / Lease Out Property */}
-      <Card style={styles.card} onPress={() => handleNavigateSubmit('RentalSubmit')}>
-
-        <View style={styles.cardTopRow}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
-            <Icon name="key" size={24} color={colors.primary} />
+        {/* Trust & Verification Guarantee Banner */}
+        <View style={styles.noticeBox}>
+          <View style={styles.noticeIconCircle}>
+            <Icon name="shield" size={18} color={colors.primary} />
           </View>
-          <View style={styles.tagWrap}>
-            <View style={styles.featuredTag}>
-              <AppText variant="caption" color={colors.white} style={styles.featuredTagText}>
-                MOST POPULAR
-              </AppText>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.titleArea}>
-          <AppText variant="subheading" color={colors.ink} style={styles.cardTitle}>
-            Lease Out Property
-          </AppText>
-          <AppText variant="caption" color={colors.primary} style={styles.categorySub}>
-            HOMES • APARTMENTS • VILLAS
-          </AppText>
-        </View>
-
-        <AppText variant="body" color={colors.body} style={styles.desc}>
-          List your residential flat or independent villa for long-term lease. Enjoy verified tenant matching and agreement assistance.
-        </AppText>
-
-        <View style={styles.benefitList}>
-          <View style={styles.benefitItem}>
-            <View style={styles.benefitCheckCircle}>
-              <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
-            </View>
-            <AppText variant="caption" color={colors.body} style={styles.benefitText}>
-              Verified background checks on prospective tenants
+          <View style={styles.noticeTextCol}>
+            <AppText variant="label" color={colors.ink} style={styles.noticeTitle}>
+              InfoNest Verification Standard
             </AppText>
-          </View>
-          <View style={styles.benefitItem}>
-            <View style={styles.benefitCheckCircle}>
-              <Icon name="check" size={11} color="#940106" strokeWidth={2.5} />
-            </View>
-            <AppText variant="caption" color={colors.body} style={styles.benefitText}>
-              Assistance with digital lease agreements
+            <AppText variant="caption" color={colors.body} style={styles.noticeText}>
+              Every listing undergoes legal document vetting and pricing review by our real estate advisors before being published live to protect owners and seekers.
             </AppText>
           </View>
         </View>
 
-        <Button
-          label="List for Property"
-          variant="primary"
-          style={styles.actionBtn}
-          onPress={() => handleNavigateSubmit('RentalSubmit')}
-        />
-      </Card>
-
-      {/* Trust & Verification Guarantee Banner */}
-      <View style={styles.noticeBox}>
-        <View style={styles.noticeIconCircle}>
-          <Icon name="shield" size={18} color={colors.primary} />
-        </View>
-        <View style={styles.noticeTextCol}>
-          <AppText variant="label" color={colors.ink} style={styles.noticeTitle}>
-            InfoNest Verification Standard
-          </AppText>
-          <AppText variant="caption" color={colors.body} style={styles.noticeText}>
-            Every listing undergoes legal document vetting and pricing review by our real estate advisors before being published live to protect owners and seekers.
-          </AppText>
-        </View>
-      </View>
-
-      <View style={{ height: Math.max(insets.bottom, 12) + 85 }} />
+        <View style={{ height: Math.max(insets.bottom, 12) + 85 }} />
       </Screen>
     </View>
   );

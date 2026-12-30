@@ -1084,12 +1084,15 @@ export function VisitManagementScreen({
   return (
     <View style={{ flex: 1, backgroundColor: '#F5F7FB' }}>
       {/* Modern iOS/Android Hero Header */}
-      <View style={[styles.heroHeader, { paddingTop: Math.max(insets.top + 8, 20) }]}>
+      <View style={[styles.heroHeader, { paddingTop: Math.max(insets.top + 4, 16) }]}>
         <View style={styles.heroTopRow}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <AppText variant="caption" color={colors.muted} style={styles.heroEyebrow}>
-              VISITS &amp; SCHEDULE
-            </AppText>
+            <View style={styles.brandRow}>
+              <View style={styles.brandDot} />
+              <AppText variant="caption" color={colors.muted} style={styles.heroEyebrow}>
+                VISITS &amp; SCHEDULE
+              </AppText>
+            </View>
             <View style={styles.titleTextRow}>
               <AppText variant="h2" color={colors.ink} style={styles.titleText}>
                 {role === 'ADMIN' ? 'Property Visits' : 'My Visit Schedule'}
@@ -2597,6 +2600,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#940106',
   },
   heroEyebrow: {
     fontSize: 10,

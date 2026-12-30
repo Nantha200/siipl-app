@@ -80,9 +80,12 @@ export function LegalScreen({ route, navigation }: RootScreenProps<'Legal'>) {
           </Pressable>
 
           <View style={styles.headerTitleCol}>
-            <AppText variant="caption" color="#8CE0CF" style={styles.eyebrow}>
-              LEGAL &amp; POLICIES
-            </AppText>
+            <View style={styles.brandRow}>
+              <View style={styles.brandDot} />
+              <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+                LEGAL &amp; POLICIES
+              </AppText>
+            </View>
             <AppText
               variant="h2"
               color="#FFFFFF"
@@ -186,11 +189,22 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radius.pill,
+    backgroundColor: '#940106',
+  },
   eyebrow: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 1.1,
-    marginBottom: 1,
+    letterSpacing: 0.9,
   },
   headerTitle: {
     fontSize: 21,

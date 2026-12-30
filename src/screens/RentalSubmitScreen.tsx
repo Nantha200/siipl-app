@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Image,
@@ -19,6 +19,7 @@ import { ENV } from '../config/env';
 import { useSubmit } from '../hooks/useSubmit';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParamList } from '../types/navigation';
 import { colors, radius, spacing } from '../theme';
 import type { RentalSubmissionPayload, RentListingType } from '../types/api';
@@ -33,29 +34,44 @@ const FURNISHING_OPTIONS = ['Unfurnished', 'Semi-Furnished', 'Fully Furnished'];
 const TENANT_OPTIONS = ['Family', 'Bachelors', 'Company Lease', 'Any'];
 const FACING_OPTIONS = ['East', 'North', 'West', 'South'];
 
+const INITIAL_PROP_STATE = {
+  propertyType: 'Apartment',
+  bedroomType: '2 BHK',
+  noOfBedrooms: '2',
+  noOfBathrooms: '2',
+  furnishingType: 'Semi-Furnished',
+  aboutProperty: '',
+  description: '',
+  area: '',
+  fullAddress: '',
+  city: '',
+  state: '',
+  pincode: '',
+  preferredFor: 'Family',
+  amenities: '',
+  areaSqft: '',
+  depositAmount: '',
+  monthlyRent: '',
+  depositDuration: '',
+  availableFrom: '',
+  availableUntil: '',
+  facingDirection: 'East',
+};
+
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'RentalSubmit'>;
 
 export function RentalSubmitScreen() {
   const nav = useNavigation<Nav>();
+  const insets = useSafeAreaInsets();
   const route = useRoute<Route>();
-  React.useLayoutEffect(() => {
-    nav.setOptions({
-      headerStyle: { backgroundColor: '#17365D' },
-      headerTintColor: '#FFFFFF',
-      headerShadowVisible: false,
-      headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' },
-      statusBarBackgroundColor: '#17365D',
-      statusBarStyle: 'light',
-    });
-  }, [nav]);
   const initialLookingFor = 'LEASE';
   const [currentSession, setCurrentSession] = useState(sessionStore.getSession());
   useEffect(() => sessionStore.subscribe(setCurrentSession), []);
   const canSubmitListing = Boolean(
     currentSession?.token &&
-      currentSession?.user &&
-      ['OWNER', 'ADMIN', 'CUSTOMER'].includes(String(currentSession.user.role || '').toUpperCase()),
+    currentSession?.user &&
+    ['OWNER', 'ADMIN', 'CUSTOMER'].includes(String(currentSession.user.role || '').toUpperCase()),
   );
 
   const { width } = useWindowDimensions();
@@ -71,29 +87,7 @@ export function RentalSubmitScreen() {
     lookingFor: initialLookingFor as RentListingType,
   });
 
-  const [prop, setProp] = useState({
-    propertyType: 'Apartment',
-    bedroomType: '2 BHK',
-    noOfBedrooms: '2',
-    noOfBathrooms: '2',
-    furnishingType: 'Semi-Furnished',
-    aboutProperty: '',
-    description: '',
-    area: '',
-    fullAddress: '',
-    city: 'Coimbatore',
-    state: 'Tamil Nadu',
-    pincode: '',
-    preferredFor: 'Family',
-    amenities: '',
-    areaSqft: '',
-    depositAmount: '',
-    monthlyRent: '',
-    depositDuration: '',
-    availableFrom: '',
-    availableUntil: '',
-    facingDirection: 'East',
-  });
+  const [prop, setProp] = useState(INITIAL_PROP_STATE);
 
   // Property photo & video URIs selected by owner
   const [imageUrls, setImageUrls] = useState<string[]>([]);
@@ -351,7 +345,7 @@ export function RentalSubmitScreen() {
         description: prop.description.trim(),
         area: prop.area.trim(),
         city: prop.city.trim(),
-        state: prop.state.trim() || 'Tamil Nadu',
+        state: prop.state.trim(),
         pincode: prop.pincode.trim() || undefined,
         preferredFor: prop.preferredFor,
         amenities: prop.amenities.trim(),
@@ -368,8 +362,32 @@ export function RentalSubmitScreen() {
     await submit(payload);
   };
 
+  const resetForm = useCallback(() => {
+    reset();
+    setProp(INITIAL_PROP_STATE);
+    setProvider(p => ({
+      ...p,
+      location: '',
+      lookingFor: initialLookingFor as RentListingType,
+    }));
+    setImageUrls([]);
+    setVideoUrls([]);
+    setMediaUploadFailureCount(0);
+    setOwnerConfirmed(false);
+    setErrors({});
+  }, [reset, initialLookingFor]);
+
+  useEffect(() => {
+    const unsubscribe = nav.addListener('blur', () => {
+      if (status === 'success') {
+        resetForm();
+      }
+    });
+    return unsubscribe;
+  }, [nav, status, resetForm]);
+
   const handleCallSupport = () => {
-    Linking.openURL(telUrl(SIIPL_SUPPORT_PHONE)).catch(() => {});
+    Linking.openURL(telUrl(SIIPL_SUPPORT_PHONE)).catch(() => { });
   };
 
   if (!canSubmitListing) {
@@ -416,41 +434,89 @@ export function RentalSubmitScreen() {
     );
   }
 
-  if (status === 'success') {
-    return (
-      <Screen>
-        <Card style={styles.successCard}>
-          <View style={styles.iconCircleSuccess}>
-            <Icon name="check" size={32} color={colors.success} />
-          </View>
-          <AppText variant="h2" color={colors.primary} align="center">
-            Submitted Successfully!
+  const handleGoBack = () => {
+    if (status === 'success') {
+      resetForm();
+    }
+    if (nav.canGoBack()) {
+      nav.goBack();
+    } else {
+      nav.navigate('Tabs', { screen: 'DashboardTab' });
+    }
+  };
+
+  const renderHeader = () => (
+    <View style={[styles.header, { paddingTop: Math.max(insets.top + spacing.xs, 16) }]}>
+      <View style={styles.headerRow}>
+        <Pressable
+          onPress={handleGoBack}
+          hitSlop={8}
+          style={styles.backPill}
+          accessibilityRole="button"
+          accessibilityLabel="Go back">
+          <Icon name="arrowLeft" size={14} color="#FFFFFF" />
+          <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700' }}>
+            Back
           </AppText>
-          <AppText variant="label" color="#940106" align="center" style={{ marginTop: 4, fontWeight: '700' }}>
-            Property Submitted Successfully!
-          </AppText>
-          <AppText color={colors.body} align="center" style={styles.successSub}>
-            {mediaUploadFailureCount > 0
-              ? `Your ${provider.lookingFor === 'RENT' ? 'rental' : 'lease'} property details were submitted successfully, but ${mediaUploadFailureCount} photo${mediaUploadFailureCount === 1 ? '' : 's'} could not be uploaded. Contact property support to attach them.`
-              : imageUrls.length > 0
-                ? `Your ${provider.lookingFor === 'RENT' ? 'rental' : 'lease'} property details and photos have been received. Our property verification desk will inspect your submission before publishing it live.`
-                : `Your ${provider.lookingFor === 'RENT' ? 'rental' : 'lease'} property details have been submitted successfully. Our property verification desk will inspect your submission before publishing it live.`}
-          </AppText>
-          <View style={styles.summaryPill}>
-            <AppText variant="caption" color={colors.muted}>
-              Property: {prop.bedroomType} {prop.propertyType} in {prop.area}, {prop.city}{prop.state ? `, ${prop.state}` : ''}
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <View style={styles.brandRow}>
+            <View style={styles.brandDot} />
+            <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+              OWNER INTAKE DESK
             </AppText>
           </View>
-          <Button
-            label="Post Another Property"
-            variant="secondary"
-            onPress={() => {
-              reset();
-              setImageUrls([]);
-              setMediaUploadFailureCount(0);
-            }}
-          />
-        </Card>
+          <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle} numberOfLines={1}>
+            List Your Property
+          </AppText>
+        </View>
+      </View>
+      {/* <AppText variant="caption" color="#CBD5E1" style={styles.headerSubtitle}>
+        Connect with vetted tenants and corporate leases with zero commission.
+      </AppText> */}
+    </View>
+  );
+
+  if (status === 'success') {
+    return (
+      <Screen scroll={false} padded={false}>
+        {renderHeader()}
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            padding: spacing.lg,
+            paddingBottom: insets.bottom + spacing.xl,
+          }}
+          showsVerticalScrollIndicator={false}>
+          <Card style={styles.successCard}>
+            <View style={styles.iconCircleSuccess}>
+              <Icon name="check" size={32} color={colors.success} />
+            </View>
+            <AppText variant="h2" color={colors.primary} align="center">
+              Submitted Successfully!
+            </AppText>
+            <AppText variant="label" color="#940106" align="center" style={{ marginTop: 4, fontWeight: '700' }}>
+              Property Submitted Successfully!
+            </AppText>
+            <AppText color={colors.body} align="center" style={styles.successSub}>
+              {mediaUploadFailureCount > 0
+                ? `Your ${provider.lookingFor === 'RENT' ? 'rental' : 'lease'} property details were submitted successfully, but ${mediaUploadFailureCount} photo${mediaUploadFailureCount === 1 ? '' : 's'} could not be uploaded. Contact property support to attach them.`
+                : imageUrls.length > 0
+                  ? `Your ${provider.lookingFor === 'RENT' ? 'rental' : 'lease'} property details and photos have been received. Our property verification desk will inspect your submission before publishing it live.`
+                  : `Your ${provider.lookingFor === 'RENT' ? 'rental' : 'lease'} property details have been submitted successfully. Our property verification desk will inspect your submission before publishing it live.`}
+            </AppText>
+            <View style={styles.summaryPill}>
+              <AppText variant="caption" color={colors.muted}>
+                Property: {prop.bedroomType} {prop.propertyType} in {prop.area}, {prop.city}{prop.state ? `, ${prop.state}` : ''}
+              </AppText>
+            </View>
+            <Button
+              label="Post Another Property"
+              variant="secondary"
+              onPress={resetForm}
+            />
+          </Card>
+        </ScrollView>
       </Screen>
     );
   }
@@ -458,656 +524,670 @@ export function RentalSubmitScreen() {
   const isRent = provider.lookingFor === 'RENT';
 
   return (
-    <Screen keyboardAware>
-      {/* Screen Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.brandDot} />
-          <AppText variant="caption" color={colors.primary} style={styles.brandSubtitle}>
-            OWNER INTAKE DESK
-          </AppText>
-        </View>
-        <AppText variant="h1" color={colors.ink} style={styles.headerTitle}>
-          List for Property
-        </AppText>
-        <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
-          Connect with vetted tenants and corporate leases with zero commission.
-        </AppText>
-      </View>
+    <Screen scroll={false} padded={false} keyboardAware>
+      {renderHeader()}
 
-      {/* Backend Status / Notice */}
-      {!ENV.FEATURES.RENTAL_SUBMISSION ? (
-        <View style={styles.noticeBox}>
-          <Icon name="shield" size={18} color={colors.primary} />
-          <View style={styles.noticeTextCol}>
-            <AppText variant="label" color={colors.ink} style={styles.noticeHeading}>
-              Direct Submission Under Verification
-            </AppText>
-            <AppText variant="caption" color={colors.body} style={styles.noticeDesc}>
-              Direct database insertions are currently review-gated. You can complete this intake form or call our property management desk directly for instant assistance.
-            </AppText>
-            <Pressable
-              style={styles.deskCallLink}
-              onPress={handleCallSupport}
-              accessibilityRole="button">
-              <Icon name="phone" size={13} color={colors.primary} />
-              <AppText variant="caption" color={colors.primary} style={styles.deskCallText}>
-                Call Desk: +91 86607 43112
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: insets.bottom + spacing.xl,
+        }}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled={true}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}>
+        {/* Backend Status / Notice */}
+        {!ENV.FEATURES.RENTAL_SUBMISSION ? (
+          <View style={styles.noticeBox}>
+            <Icon name="shield" size={18} color={colors.primary} />
+            <View style={styles.noticeTextCol}>
+              <AppText variant="label" color={colors.ink} style={styles.noticeHeading}>
+                Direct Submission Under Verification
               </AppText>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
-
-      {/* Error Banner */}
-      {errorMessage ? (
-        <View style={styles.errorBox}>
-          <Icon name="alert" size={18} color={colors.error} />
-          <AppText variant="caption" color={colors.error} style={styles.errorText}>
-            {errorMessage}
-          </AppText>
-        </View>
-      ) : null}
-
-      {/* Form Section 1: Owner Information */}
-      <Card style={styles.formCard}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionIconWrap}>
-            <Icon name="phone" size={16} color={colors.primary} />
-          </View>
-          <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
-            1. Owner & Contact Information
-          </AppText>
-        </View>
-
-        <TextField
-          label="Owner Full Name"
-          required
-          placeholder="e.g. Ramesh Kumar"
-          value={provider.name}
-          onChangeText={t => {
-            setProvider(p => ({ ...p, name: t }));
-            if (errors.providerName) setErrors(e => ({ ...e, providerName: undefined }));
-          }}
-          error={errors.providerName}
-        />
-
-        <TextField
-          label="Mobile Phone Number"
-          required
-          placeholder="10-digit number"
-          keyboardType="phone-pad"
-          maxLength={10}
-          value={provider.phone}
-          onChangeText={t => {
-            setProvider(p => ({ ...p, phone: t.replace(/\D/g, '').slice(0, 10) }));
-            if (errors.providerPhone) setErrors(e => ({ ...e, providerPhone: undefined }));
-          }}
-          error={errors.providerPhone}
-        />
-
-        <TextField
-          label="Email Address"
-          placeholder="owner@example.com"
-          keyboardType="email-address"
-          value={provider.email}
-          onChangeText={t => {
-            setProvider(p => ({ ...p, email: t }));
-            if (errors.providerEmail) setErrors(e => ({ ...e, providerEmail: undefined }));
-          }}
-          error={errors.providerEmail}
-        />
-      </Card>
-
-      {/* Form Section 2: Property Specifications */}
-      <Card style={styles.formCard}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionIconWrap}>
-            <Icon name="building" size={16} color={colors.primary} />
-          </View>
-          <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
-            2. Property Specifications
-          </AppText>
-        </View>
-
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Property Type <AppText color={colors.error}>*</AppText>
-        </AppText>
-        <View style={{ flexDirection: 'row', gap: 10, marginBottom: spacing.md }}>
-          {(['LEASE', 'RENT'] as const).map(lt => {
-            const active = provider.lookingFor === lt;
-            return (
+              <AppText variant="caption" color={colors.body} style={styles.noticeDesc}>
+                Direct database insertions are currently review-gated. You can complete this intake form or call our property management desk directly for instant assistance.
+              </AppText>
               <Pressable
-                key={lt}
-                style={[styles.chip, { flex: 1, alignItems: 'center', paddingVertical: 10 }, active && styles.chipActive]}
-                onPress={() => setProvider(p => ({ ...p, lookingFor: lt }))}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={[styles.chipText, { fontWeight: '700' }]}>
-                  {lt === 'LEASE' ? 'Lease' : 'Rent'}
+                style={styles.deskCallLink}
+                onPress={handleCallSupport}
+                accessibilityRole="button">
+                <Icon name="phone" size={13} color={colors.primary} />
+                <AppText variant="caption" color={colors.primary} style={styles.deskCallText}>
+                  Call Desk: +91 86607 43112
                 </AppText>
               </Pressable>
-            );
-          })}
-        </View>
-
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Property Category
-        </AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-          {RESIDENTIAL_TYPES.map(type => {
-            const active = prop.propertyType === type;
-            return (
-              <Pressable
-                key={type}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => setProp(p => ({ ...p, propertyType: type }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
-                  {type}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Configuration / Bedrooms
-        </AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-          {BEDROOM_OPTIONS.map(bhk => {
-            const active = prop.bedroomType === bhk;
-            return (
-              <Pressable
-                key={bhk}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => {
-                  const num = bhk.charAt(0);
-                  setProp(p => ({ ...p, bedroomType: bhk, noOfBedrooms: num }));
-                }}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
-                  {bhk}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Furnishing Status
-        </AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-          {FURNISHING_OPTIONS.map(furn => {
-            const active = prop.furnishingType === furn;
-            return (
-              <Pressable
-                key={furn}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => setProp(p => ({ ...p, furnishingType: furn }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
-                  {furn}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Area, City, State & Location */}
-        <TextField
-          label="Area / Locality"
-          required
-          placeholder="e.g. Gandhipuram, HSR Layout, Indiranagar"
-          value={prop.area}
-          onChangeText={t => {
-            setProp(p => ({ ...p, area: t }));
-            if (errors.area) setErrors(e => ({ ...e, area: undefined }));
-          }}
-          error={errors.area}
-        />
-
-        <TextField
-          label="Full Property Address"
-          placeholder="Door no, street name, landmark"
-          value={prop.fullAddress}
-          onChangeText={t => setProp(p => ({ ...p, fullAddress: t }))}
-        />
-
-        <TextField
-          label="City"
-          required
-          placeholder="e.g. Coimbatore, Bengaluru, Chennai"
-          value={prop.city}
-          onChangeText={t => {
-            setProp(p => ({ ...p, city: t }));
-            if (errors.city) setErrors(e => ({ ...e, city: undefined }));
-          }}
-          error={errors.city}
-        />
-
-        <TextField
-          label="State"
-          required
-          placeholder="e.g. Tamil Nadu, Karnataka, Kerala"
-          value={prop.state}
-          onChangeText={t => {
-            setProp(p => ({ ...p, state: t }));
-            if (errors.state) setErrors(e => ({ ...e, state: undefined }));
-          }}
-          error={errors.state}
-        />
-
-        <TextField
-          label="Pincode"
-          placeholder="e.g. 641012"
-          keyboardType="numeric"
-          maxLength={6}
-          value={prop.pincode}
-          onChangeText={t => setProp(p => ({ ...p, pincode: t.replace(/\D/g, '').slice(0, 6) }))}
-        />
-
-        <TextField
-          label="Built-up / Carpet Area (Sq.Ft)"
-          placeholder="e.g. 1200"
-          keyboardType="numeric"
-          value={prop.areaSqft}
-          onChangeText={t => setProp(p => ({ ...p, areaSqft: t.replace(/\D/g, '') }))}
-        />
-
-        {/* Tenant Preference */}
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Preferred Tenant
-        </AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-          {TENANT_OPTIONS.map(opt => {
-            const active = prop.preferredFor === opt;
-            return (
-              <Pressable
-                key={opt}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => setProp(p => ({ ...p, preferredFor: opt }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
-                  {opt}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
-          Facing Direction
-        </AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-          {FACING_OPTIONS.map(face => {
-            const active = prop.facingDirection === face;
-            return (
-              <Pressable
-                key={face}
-                style={[styles.chip, active && styles.chipActive]}
-                onPress={() => setProp(p => ({ ...p, facingDirection: face }))}>
-                <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
-                  {face}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </Card>
-
-      {/* Form Section 3: Pricing & Terms */}
-      <Card style={styles.formCard}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionIconWrap}>
-            <Icon name="calculator" size={16} color={colors.primary} />
-          </View>
-          <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
-            3. Pricing & Terms ({isRent ? 'Rent' : 'Lease'})
-          </AppText>
-        </View>
-
-        {isRent ? (
-          <>
-            <TextField
-              label="Expected Monthly Rent (₹)"
-              required
-              placeholder="e.g. 25000"
-              keyboardType="numeric"
-              value={prop.monthlyRent}
-              onChangeText={t => {
-                setProp(p => ({ ...p, monthlyRent: t.replace(/\D/g, '') }));
-                if (errors.monthlyRent) setErrors(e => ({ ...e, monthlyRent: undefined }));
-              }}
-              error={errors.monthlyRent}
-            />
-
-            <TextField
-              label="Security Deposit (₹)"
-              placeholder="e.g. 100000"
-              keyboardType="numeric"
-              value={prop.depositAmount}
-              onChangeText={t => setProp(p => ({ ...p, depositAmount: t.replace(/\D/g, '') }))}
-            />
-
-            <TextField
-              label="Deposit Duration"
-              placeholder="e.g. 3 months, 6 months"
-              value={prop.depositDuration}
-              onChangeText={t => setProp(p => ({ ...p, depositDuration: t }))}
-            />
-          </>
-        ) : (
-          <>
-            <TextField
-              label="Total Long-term Lease Deposit (₹)"
-              required
-              placeholder="e.g. 900000"
-              keyboardType="numeric"
-              value={prop.depositAmount}
-              onChangeText={t => {
-                setProp(p => ({ ...p, depositAmount: t.replace(/\D/g, '') }));
-                if (errors.depositAmount) setErrors(e => ({ ...e, depositAmount: undefined }));
-              }}
-              error={errors.depositAmount}
-            />
-
-            <TextField
-              label="Lease Agreement Duration"
-              placeholder="e.g. 3 Years or 5 Years"
-              value={prop.depositDuration}
-              onChangeText={t => setProp(p => ({ ...p, depositDuration: t }))}
-            />
-          </>
-        )}
-
-        <TextField
-          label="Available From Date"
-          placeholder="YYYY-MM-DD"
-          pickerMode="date"
-          value={prop.availableFrom}
-          onChangeText={t => setProp(p => ({ ...p, availableFrom: t }))}
-        />
-
-        <TextField
-          label="Available Until Date"
-          placeholder="YYYY-MM-DD"
-          pickerMode="date"
-          value={prop.availableUntil}
-          onChangeText={t => setProp(p => ({ ...p, availableUntil: t }))}
-        />
-
-        <TextField
-          label={`Amenities (${prop.amenities.length}/300)`}
-          placeholder="e.g. Lift, Covered Car Parking, 24/7 Security, Power Backup"
-          maxLength={300}
-          multiline
-          numberOfLines={2}
-          value={prop.amenities}
-          onChangeText={t => setProp(p => ({ ...p, amenities: t.slice(0, 300) }))}
-        />
-
-        <TextField
-          label={`About the Property (${prop.aboutProperty.length}/300)`}
-          placeholder="Short summary about the property..."
-          maxLength={300}
-          multiline
-          numberOfLines={2}
-          value={prop.aboutProperty}
-          onChangeText={t => setProp(p => ({ ...p, aboutProperty: t.slice(0, 300) }))}
-        />
-
-        <TextField
-          label={`Full Description (${prop.description.length}/1000)`}
-          placeholder="Mention floor number, nearby landmarks, metro access..."
-          maxLength={1000}
-          multiline
-          numberOfLines={4}
-          value={prop.description}
-          onChangeText={t => setProp(p => ({ ...p, description: t.slice(0, 1000) }))}
-        />
-      </Card>
-
-      {/* Form Section 4: Property Photos & Media (Important Owner Image Upload) */}
-      <Card style={styles.formCard}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionIconWrap}>
-            <Icon name="camera" size={16} color={colors.primary} />
-          </View>
-          <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
-            4. Property Photos & Images (Required)
-          </AppText>
-        </View>
-
-        <AppText variant="caption" color={colors.muted} style={styles.mediaHelpText}>
-          Upload high quality property images from your phone gallery or take new photos with camera. The first image will be set as the Primary Hero Photo.
-        </AppText>
-
-        {/* Direct Upload Options: Gallery & Camera Buttons */}
-        <View style={styles.uploadActionsRow}>
-          <Pressable
-            style={styles.uploadActionBtn}
-            onPress={handlePickFromGallery}
-            accessibilityRole="button"
-            accessibilityLabel="Choose photos from gallery">
-            <View style={styles.uploadIconCircle}>
-              <Icon name="image" size={20} color={colors.primary} />
             </View>
-            <View style={styles.uploadActionTextWrap}>
-              <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
-                Upload from Gallery
-              </AppText>
-              <AppText variant="caption" color={colors.muted}>
-                Select multiple photos
-              </AppText>
-            </View>
-          </Pressable>
-
-          <Pressable
-            style={styles.uploadActionBtn}
-            onPress={handleTakePhoto}
-            accessibilityRole="button"
-            accessibilityLabel="Take a photo with camera">
-            <View style={styles.uploadIconCircle}>
-              <Icon name="camera" size={20} color={colors.primary} />
-            </View>
-            <View style={styles.uploadActionTextWrap}>
-              <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
-                Take Photo
-              </AppText>
-              <AppText variant="caption" color={colors.muted}>
-                Open device camera
-              </AppText>
-            </View>
-          </Pressable>
-        </View>
-
-        <Pressable
-          style={[styles.uploadActionBtn, { marginTop: 10, width: '100%' }]}
-          onPress={handlePickVideo}
-          accessibilityRole="button"
-          accessibilityLabel="Upload property video">
-          <View style={styles.uploadIconCircle}>
-            <Icon name="video" size={20} color={colors.primary} />
-          </View>
-          <View style={styles.uploadActionTextWrap}>
-            <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
-              Upload Video (Optional)
-            </AppText>
-            <AppText variant="caption" color={colors.muted}>
-              Select up to 2 property walkthrough videos
-            </AppText>
-          </View>
-        </Pressable>
-
-        {videoUrls.length > 0 ? (
-          <View style={{ marginTop: 10, gap: 6 }}>
-            <AppText variant="caption" color={colors.body} style={{ fontWeight: '700' }}>
-              Attached Videos ({videoUrls.length})
-            </AppText>
-            {videoUrls.map((vid, idx) => (
-              <View
-                key={vid.uri}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: '#E2E8F0',
-                  backgroundColor: '#F8FAFC',
-                }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                  <Icon name="video" size={16} color={colors.primary} />
-                  <AppText variant="caption" color={colors.ink} numberOfLines={1} style={{ flex: 1, fontWeight: '600' }}>
-                    {vid.name || `Video ${idx + 1}`}
-                  </AppText>
-                </View>
-                <Pressable
-                  onPress={() => setVideoUrls(prev => prev.filter(item => item.uri !== vid.uri))}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Remove video">
-                  <Icon name="x" size={16} color={colors.error} />
-                </Pressable>
-              </View>
-            ))}
           </View>
         ) : null}
 
-        {errors.images && (
-          <AppText variant="caption" color={colors.error} style={styles.uploadErrorText}>
-            {errors.images}
-          </AppText>
-        )}
+        {/* Error Banner */}
+        {errorMessage ? (
+          <View style={styles.errorBox}>
+            <Icon name="alert" size={18} color={colors.error} />
+            <AppText variant="caption" color={colors.error} style={styles.errorText}>
+              {errorMessage}
+            </AppText>
+          </View>
+        ) : null}
 
-        {/* Selected Photos Thumbnails List */}
-        {imageUrls.length > 0 ? (
-          <View>
-            <View style={styles.photosCountRow}>
-              <AppText variant="caption" color={colors.body} style={{ fontWeight: '700' }}>
-                Attached Photos ({imageUrls.length})
-              </AppText>
-              <Pressable onPress={handlePickFromGallery}>
-                <AppText variant="caption" color={colors.primary} style={{ fontWeight: '700' }}>
-                  + Add More
-                </AppText>
-              </Pressable>
+        {/* Form Section 1: Owner Information */}
+        <Card style={styles.formCard}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionIconWrap}>
+              <Icon name="phone" size={16} color={colors.primary} />
             </View>
-            <View style={styles.photoThumbGrid}>
-              {imageUrls.map((uri, idx) => (
+            <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
+              1. Owner & Contact Information
+            </AppText>
+          </View>
+
+          <TextField
+            label="Owner Full Name"
+            required
+            placeholder="e.g. Ramesh Kumar"
+            value={provider.name}
+            onChangeText={t => {
+              setProvider(p => ({ ...p, name: t }));
+              if (errors.providerName) setErrors(e => ({ ...e, providerName: undefined }));
+            }}
+            error={errors.providerName}
+          />
+
+          <TextField
+            label="Mobile Phone Number"
+            required
+            placeholder="10-digit number"
+            keyboardType="phone-pad"
+            maxLength={10}
+            value={provider.phone}
+            onChangeText={t => {
+              setProvider(p => ({ ...p, phone: t.replace(/\D/g, '').slice(0, 10) }));
+              if (errors.providerPhone) setErrors(e => ({ ...e, providerPhone: undefined }));
+            }}
+            error={errors.providerPhone}
+          />
+
+          <TextField
+            label="Email Address"
+            placeholder="owner@example.com"
+            keyboardType="email-address"
+            value={provider.email}
+            onChangeText={t => {
+              setProvider(p => ({ ...p, email: t }));
+              if (errors.providerEmail) setErrors(e => ({ ...e, providerEmail: undefined }));
+            }}
+            error={errors.providerEmail}
+          />
+        </Card>
+
+        {/* Form Section 2: Property Specifications */}
+        <Card style={styles.formCard}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionIconWrap}>
+              <Icon name="building" size={16} color={colors.primary} />
+            </View>
+            <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
+              2. Property Specifications
+            </AppText>
+          </View>
+
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Property Type <AppText color={colors.error}>*</AppText>
+          </AppText>
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: spacing.md }}>
+            {(['LEASE', 'RENT'] as const).map(lt => {
+              const active = provider.lookingFor === lt;
+              return (
+                <Pressable
+                  key={lt}
+                  style={[styles.chip, { flex: 1, alignItems: 'center', paddingVertical: 10 }, active && styles.chipActive]}
+                  onPress={() => setProvider(p => ({ ...p, lookingFor: lt }))}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={[styles.chipText, { fontWeight: '700' }]}>
+                    {lt === 'LEASE' ? 'Lease' : 'Rent'}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Property Category
+          </AppText>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+            {RESIDENTIAL_TYPES.map(type => {
+              const active = prop.propertyType === type;
+              return (
+                <Pressable
+                  key={type}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setProp(p => ({ ...p, propertyType: type }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
+                    {type}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Configuration / Bedrooms
+          </AppText>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+            {BEDROOM_OPTIONS.map(bhk => {
+              const active = prop.bedroomType === bhk;
+              return (
+                <Pressable
+                  key={bhk}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => {
+                    const num = bhk.charAt(0);
+                    setProp(p => ({ ...p, bedroomType: bhk, noOfBedrooms: num }));
+                  }}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
+                    {bhk}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Furnishing Status
+          </AppText>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+            {FURNISHING_OPTIONS.map(furn => {
+              const active = prop.furnishingType === furn;
+              return (
+                <Pressable
+                  key={furn}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setProp(p => ({ ...p, furnishingType: furn }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
+                    {furn}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Area, City, State & Location */}
+          <TextField
+            label="Area / Locality"
+            required
+            placeholder="e.g. Gandhipuram, HSR Layout, Indiranagar"
+            value={prop.area}
+            onChangeText={t => {
+              setProp(p => ({ ...p, area: t }));
+              if (errors.area) setErrors(e => ({ ...e, area: undefined }));
+            }}
+            error={errors.area}
+          />
+
+          <TextField
+            label="Full Property Address"
+            placeholder="Door no, street name, landmark"
+            value={prop.fullAddress}
+            onChangeText={t => setProp(p => ({ ...p, fullAddress: t }))}
+          />
+
+          <TextField
+            label="City"
+            required
+            placeholder="e.g. Coimbatore, Bengaluru, Chennai"
+            value={prop.city}
+            onChangeText={t => {
+              setProp(p => ({ ...p, city: t }));
+              if (errors.city) setErrors(e => ({ ...e, city: undefined }));
+            }}
+            error={errors.city}
+          />
+
+          <TextField
+            label="State"
+            required
+            placeholder="e.g. Tamil Nadu, Karnataka, Kerala"
+            value={prop.state}
+            onChangeText={t => {
+              setProp(p => ({ ...p, state: t }));
+              if (errors.state) setErrors(e => ({ ...e, state: undefined }));
+            }}
+            error={errors.state}
+          />
+
+          <TextField
+            label="Pincode"
+            placeholder="e.g. 641012"
+            keyboardType="numeric"
+            maxLength={6}
+            value={prop.pincode}
+            onChangeText={t => setProp(p => ({ ...p, pincode: t.replace(/\D/g, '').slice(0, 6) }))}
+          />
+
+          <TextField
+            label="Built-up / Carpet Area (Sq.Ft)"
+            placeholder="e.g. 1200"
+            keyboardType="numeric"
+            value={prop.areaSqft}
+            onChangeText={t => setProp(p => ({ ...p, areaSqft: t.replace(/\D/g, '') }))}
+          />
+
+          {/* Tenant Preference */}
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Preferred Tenant
+          </AppText>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+            {TENANT_OPTIONS.map(opt => {
+              const active = prop.preferredFor === opt;
+              return (
+                <Pressable
+                  key={opt}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setProp(p => ({ ...p, preferredFor: opt }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
+                    {opt}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+            Facing Direction
+          </AppText>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+            {FACING_OPTIONS.map(face => {
+              const active = prop.facingDirection === face;
+              return (
+                <Pressable
+                  key={face}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setProp(p => ({ ...p, facingDirection: face }))}>
+                  <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.chipText}>
+                    {face}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </Card>
+
+        {/* Form Section 3: Pricing & Terms */}
+        <Card style={styles.formCard}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionIconWrap}>
+              <Icon name="calculator" size={16} color={colors.primary} />
+            </View>
+            <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
+              3. Pricing & Terms ({isRent ? 'Rent' : 'Lease'})
+            </AppText>
+          </View>
+
+          {isRent ? (
+            <>
+              <TextField
+                label="Expected Monthly Rent (₹)"
+                required
+                placeholder="e.g. 25000"
+                keyboardType="numeric"
+                value={prop.monthlyRent}
+                onChangeText={t => {
+                  setProp(p => ({ ...p, monthlyRent: t.replace(/\D/g, '') }));
+                  if (errors.monthlyRent) setErrors(e => ({ ...e, monthlyRent: undefined }));
+                }}
+                error={errors.monthlyRent}
+              />
+
+              <TextField
+                label="Security Deposit (₹)"
+                placeholder="e.g. 100000"
+                keyboardType="numeric"
+                value={prop.depositAmount}
+                onChangeText={t => setProp(p => ({ ...p, depositAmount: t.replace(/\D/g, '') }))}
+              />
+
+              <TextField
+                label="Deposit Duration"
+                placeholder="e.g. 3 months, 6 months"
+                value={prop.depositDuration}
+                onChangeText={t => setProp(p => ({ ...p, depositDuration: t }))}
+              />
+            </>
+          ) : (
+            <>
+              <TextField
+                label="Total Long-term Lease Deposit (₹)"
+                required
+                placeholder="e.g. 900000"
+                keyboardType="numeric"
+                value={prop.depositAmount}
+                onChangeText={t => {
+                  setProp(p => ({ ...p, depositAmount: t.replace(/\D/g, '') }));
+                  if (errors.depositAmount) setErrors(e => ({ ...e, depositAmount: undefined }));
+                }}
+                error={errors.depositAmount}
+              />
+
+              <TextField
+                label="Lease Agreement Duration"
+                placeholder="e.g. 3 Years or 5 Years"
+                value={prop.depositDuration}
+                onChangeText={t => setProp(p => ({ ...p, depositDuration: t }))}
+              />
+            </>
+          )}
+
+          <TextField
+            label="Available From Date"
+            placeholder="YYYY-MM-DD"
+            pickerMode="date"
+            value={prop.availableFrom}
+            onChangeText={t => setProp(p => ({ ...p, availableFrom: t }))}
+          />
+
+          <TextField
+            label="Available Until Date"
+            placeholder="YYYY-MM-DD"
+            pickerMode="date"
+            value={prop.availableUntil}
+            onChangeText={t => setProp(p => ({ ...p, availableUntil: t }))}
+          />
+
+          <TextField
+            label={`Amenities (${prop.amenities.length}/300)`}
+            placeholder="e.g. Lift, Covered Car Parking, 24/7 Security, Power Backup"
+            maxLength={300}
+            multiline
+            numberOfLines={2}
+            value={prop.amenities}
+            onChangeText={t => setProp(p => ({ ...p, amenities: t.slice(0, 300) }))}
+          />
+
+          <TextField
+            label={`About the Property (${prop.aboutProperty.length}/300)`}
+            placeholder="Short summary about the property..."
+            maxLength={300}
+            multiline
+            numberOfLines={2}
+            value={prop.aboutProperty}
+            onChangeText={t => setProp(p => ({ ...p, aboutProperty: t.slice(0, 300) }))}
+          />
+
+          <TextField
+            label={`Full Description (${prop.description.length}/1000)`}
+            placeholder="Mention floor number, nearby landmarks, metro access..."
+            maxLength={1000}
+            multiline
+            numberOfLines={4}
+            value={prop.description}
+            onChangeText={t => setProp(p => ({ ...p, description: t.slice(0, 1000) }))}
+          />
+        </Card>
+
+        {/* Form Section 4: Property Photos & Media (Important Owner Image Upload) */}
+        <Card style={styles.formCard}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionIconWrap}>
+              <Icon name="camera" size={16} color={colors.primary} />
+            </View>
+            <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
+              4. Property Photos & Images (Required)
+            </AppText>
+          </View>
+
+          <AppText variant="caption" color={colors.muted} style={styles.mediaHelpText}>
+            Upload high quality property images from your phone gallery or take new photos with camera. The first image will be set as the Primary Hero Photo.
+          </AppText>
+
+          {/* Direct Upload Options: Gallery & Camera Buttons */}
+          <View style={styles.uploadActionsRow}>
+            <Pressable
+              style={styles.uploadActionBtn}
+              onPress={handlePickFromGallery}
+              accessibilityRole="button"
+              accessibilityLabel="Choose photos from gallery">
+              <View style={styles.uploadIconCircle}>
+                <Icon name="image" size={20} color={colors.primary} />
+              </View>
+              <View style={styles.uploadActionTextWrap}>
+                <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
+                  Upload from Gallery
+                </AppText>
+                <AppText variant="caption" color={colors.muted}>
+                  Select multiple photos
+                </AppText>
+              </View>
+            </Pressable>
+
+            <Pressable
+              style={styles.uploadActionBtn}
+              onPress={handleTakePhoto}
+              accessibilityRole="button"
+              accessibilityLabel="Take a photo with camera">
+              <View style={styles.uploadIconCircle}>
+                <Icon name="camera" size={20} color={colors.primary} />
+              </View>
+              <View style={styles.uploadActionTextWrap}>
+                <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
+                  Take Photo
+                </AppText>
+                <AppText variant="caption" color={colors.muted}>
+                  Open device camera
+                </AppText>
+              </View>
+            </Pressable>
+          </View>
+
+          <Pressable
+            style={[styles.uploadActionBtn, { marginTop: 10, width: '100%' }]}
+            onPress={handlePickVideo}
+            accessibilityRole="button"
+            accessibilityLabel="Upload property video">
+            <View style={styles.uploadIconCircle}>
+              <Icon name="video" size={20} color={colors.primary} />
+            </View>
+            <View style={styles.uploadActionTextWrap}>
+              <AppText variant="label" color={colors.ink} style={styles.uploadActionTitle}>
+                Upload Video (Optional)
+              </AppText>
+              <AppText variant="caption" color={colors.muted}>
+                Select up to 2 property walkthrough videos
+              </AppText>
+            </View>
+          </Pressable>
+
+          {videoUrls.length > 0 ? (
+            <View style={{ marginTop: 10, gap: 6 }}>
+              <AppText variant="caption" color={colors.body} style={{ fontWeight: '700' }}>
+                Attached Videos ({videoUrls.length})
+              </AppText>
+              {videoUrls.map((vid, idx) => (
                 <View
-                  key={`img-${idx}`}
-                  style={[
-                    styles.photoThumbCard,
-                    thumbSize > 0 ? { width: thumbSize, height: thumbSize } : null,
-                  ]}>
-                  <Image source={{ uri }} style={styles.photoThumbImg} resizeMode="cover" />
-                  {idx === 0 && (
-                    <View style={styles.primaryBadge}>
-                      <AppText style={styles.primaryBadgeText}>PRIMARY</AppText>
-                    </View>
-                  )}
+                  key={vid.uri}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: '#E2E8F0',
+                    backgroundColor: '#F8FAFC',
+                  }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <Icon name="video" size={16} color={colors.primary} />
+                    <AppText variant="caption" color={colors.ink} numberOfLines={1} style={{ flex: 1, fontWeight: '600' }}>
+                      {vid.name || `Video ${idx + 1}`}
+                    </AppText>
+                  </View>
                   <Pressable
-                    style={styles.removePhotoBtn}
-                    onPress={() => handleRemoveImage(idx)}
+                    onPress={() => setVideoUrls(prev => prev.filter(item => item.uri !== vid.uri))}
+                    hitSlop={8}
                     accessibilityRole="button"
-                    accessibilityLabel="Remove photo">
-                    <Icon name="x" size={14} color="#FFFFFF" strokeWidth={2.5} />
+                    accessibilityLabel="Remove video">
+                    <Icon name="x" size={16} color={colors.error} />
                   </Pressable>
                 </View>
               ))}
             </View>
-          </View>
-        ) : (
-          <Pressable style={styles.noPhotosBox} onPress={handlePickFromGallery}>
-            <View style={styles.noPhotosIconCircle}>
-              <Icon name="camera" size={28} color={colors.primary} />
+          ) : null}
+
+          {errors.images && (
+            <AppText variant="caption" color={colors.error} style={styles.uploadErrorText}>
+              {errors.images}
+            </AppText>
+          )}
+
+          {/* Selected Photos Thumbnails List */}
+          {imageUrls.length > 0 ? (
+            <View>
+              <View style={styles.photosCountRow}>
+                <AppText variant="caption" color={colors.body} style={{ fontWeight: '700' }}>
+                  Attached Photos ({imageUrls.length})
+                </AppText>
+                <Pressable onPress={handlePickFromGallery}>
+                  <AppText variant="caption" color={colors.primary} style={{ fontWeight: '700' }}>
+                    + Add More
+                  </AppText>
+                </Pressable>
+              </View>
+              <View style={styles.photoThumbGrid}>
+                {imageUrls.map((uri, idx) => (
+                  <View
+                    key={`img-${idx}`}
+                    style={[
+                      styles.photoThumbCard,
+                      thumbSize > 0 ? { width: thumbSize, height: thumbSize } : null,
+                    ]}>
+                    <Image source={{ uri }} style={styles.photoThumbImg} resizeMode="cover" />
+                    {idx === 0 && (
+                      <View style={styles.primaryBadge}>
+                        <AppText style={styles.primaryBadgeText}>PRIMARY</AppText>
+                      </View>
+                    )}
+                    <Pressable
+                      style={styles.removePhotoBtn}
+                      onPress={() => handleRemoveImage(idx)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove photo">
+                      <Icon name="x" size={14} color="#FFFFFF" strokeWidth={2.5} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
             </View>
-            <AppText variant="body" color={colors.ink} style={{ fontWeight: '700', marginTop: 8 }}>
-              No photos attached yet
-            </AppText>
-            <AppText variant="caption" color={colors.muted} style={{ marginTop: 4, textAlign: 'center' }}>
-              Tap here or use the buttons above to upload photos from your phone gallery or camera.
-            </AppText>
-          </Pressable>
-        )}
-      </Card>
+          ) : (
+            <Pressable style={styles.noPhotosBox} onPress={handlePickFromGallery}>
+              <View style={styles.noPhotosIconCircle}>
+                <Icon name="camera" size={28} color={colors.primary} />
+              </View>
+              <AppText variant="body" color={colors.ink} style={{ fontWeight: '700', marginTop: 8 }}>
+                No photos attached yet
+              </AppText>
+              <AppText variant="caption" color={colors.muted} style={{ marginTop: 4, textAlign: 'center' }}>
+                Tap here or use the buttons above to upload photos from your phone gallery or camera.
+              </AppText>
+            </Pressable>
+          )}
+        </Card>
 
-      {/* Owner Confirmation Checklist */}
-      <Pressable
-        onPress={() => setOwnerConfirmed(prev => !prev)}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          gap: 10,
-          padding: 14,
-          marginBottom: spacing.md,
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: ownerConfirmed ? '#940106' : '#CBD5E1',
-          backgroundColor: ownerConfirmed ? '#FEF2F2' : '#FFFFFF',
-        }}
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: ownerConfirmed }}>
-        <View
+        {/* Owner Confirmation Checklist */}
+        <Pressable
+          onPress={() => setOwnerConfirmed(prev => !prev)}
           style={{
-            width: 22,
-            height: 22,
-            borderRadius: 6,
-            borderWidth: 1.5,
-            borderColor: ownerConfirmed ? '#940106' : '#94A3B8',
-            backgroundColor: ownerConfirmed ? '#940106' : '#FFFFFF',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginTop: 1,
-          }}>
-          {ownerConfirmed ? <Icon name="check" size={14} color="#FFFFFF" strokeWidth={3} /> : null}
-        </View>
-        <AppText variant="body" color={colors.ink} style={{ flex: 1, fontSize: 13, lineHeight: 19 }}>
-          I confirm that I am the property owner or legally authorised to list this property.
-        </AppText>
-      </Pressable>
+            flexDirection: 'row',
+            alignItems: 'flex-start',
+            gap: 10,
+            padding: 14,
+            marginBottom: spacing.md,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: ownerConfirmed ? '#940106' : '#CBD5E1',
+            backgroundColor: ownerConfirmed ? '#FEF2F2' : '#FFFFFF',
+          }}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: ownerConfirmed }}>
+          <View
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 6,
+              borderWidth: 1.5,
+              borderColor: ownerConfirmed ? '#940106' : '#94A3B8',
+              backgroundColor: ownerConfirmed ? '#940106' : '#FFFFFF',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginTop: 1,
+            }}>
+            {ownerConfirmed ? <Icon name="check" size={14} color="#FFFFFF" strokeWidth={3} /> : null}
+          </View>
+          <AppText variant="body" color={colors.ink} style={{ flex: 1, fontSize: 13, lineHeight: 19 }}>
+            I confirm that I am the property owner or legally authorised to list this property.
+          </AppText>
+        </Pressable>
 
-      {/* Final Submit Action */}
-      <Button
-        label={submitting ? 'Submitting Property & Media...' : `Submit ${isRent ? 'Rental' : 'Lease'} Property`}
-        loading={submitting}
-        disabled={submitting || !ownerConfirmed}
-        style={styles.submitBtn}
-        onPress={handleSubmit}
-      />
+        {/* Final Submit Action */}
+        <Button
+          label={submitting ? 'Submitting Property & Media...' : `Submit ${isRent ? 'Rental' : 'Lease'} Property`}
+          loading={submitting}
+          disabled={submitting || !ownerConfirmed}
+          style={styles.submitBtn}
+          onPress={handleSubmit}
+        />
+      </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   header: {
-    marginBottom: spacing.lg,
-    paddingTop: spacing.xs,
+    backgroundColor: '#17365D',
+    paddingHorizontal: spacing.lg,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 8,
+  },
+  backPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 4,
+    marginBottom: 2,
   },
   brandDot: {
-    width: 6,
-    height: 6,
+    width: 7,
+    height: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+    backgroundColor: '#940106',
   },
-  brandSubtitle: {
+  eyebrow: {
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
     fontSize: 10,
   },
   headerTitle: {
-    fontWeight: '800',
-    marginBottom: 4,
+    fontWeight: '900',
   },
   headerSubtitle: {
-    lineHeight: 20,
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 17,
   },
   typeSelectorRow: {
     flexDirection: 'row',

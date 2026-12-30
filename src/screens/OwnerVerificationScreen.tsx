@@ -670,7 +670,7 @@ export function OwnerVerificationScreen() {
               {initialRole === 'OWNER' ? 'PROPERTY OWNER VERIFICATION' : 'ACCOUNT VERIFICATION'}
             </AppText>
           </View>
-          <AppText variant="h1" color={colors.ink} style={styles.headerTitle}>
+          <AppText variant="h2" color={colors.ink} style={styles.headerTitle}>
             Enter OTP Code
           </AppText>
           <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
@@ -1168,7 +1168,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: radius.pill,
-    backgroundColor: '#0F2038',
+    backgroundColor: '#940106',
   },
   brandSubtitle: {
     fontWeight: '800',
@@ -1176,8 +1176,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   headerTitle: {
-    fontSize: 26,
-    fontWeight: '800',
+    fontSize: 21,
+    lineHeight: 28,
+    fontWeight: '900',
     color: '#0F172A',
     marginBottom: 6,
   },

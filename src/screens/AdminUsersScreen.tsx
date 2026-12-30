@@ -742,8 +742,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   screenTitle: {
-    fontSize: 19,
-    fontWeight: '800',
+    fontSize: 21,
+    lineHeight: 28,
+    fontWeight: '900',
     color: '#0F172A',
   },
   managementBadge: {

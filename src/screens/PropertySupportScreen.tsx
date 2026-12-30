@@ -140,7 +140,7 @@ export function PropertySupportScreen() {
         ]}>
         <View style={styles.brandRow}>
           <View style={styles.brandDot} />
-          <AppText variant="caption" color="#8CE0CF" style={styles.brandSubtitle}>
+          <AppText variant="caption" color="#F5C2C4" style={styles.brandSubtitle}>
             SUPPORT DESK
           </AppText>
         </View>
@@ -452,16 +452,15 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: radius.pill,
-    backgroundColor: '#D4A33A',
+    backgroundColor: '#940106',
   },
   brandSubtitle: {
     fontWeight: '800',
-    letterSpacing: 1.1,
-    fontSize: 10.5,
+    letterSpacing: 0.9,
+    fontSize: 10,
   },
   headerTitle: {
     fontWeight: '900',
-    fontSize: 23,
     marginBottom: 3,
   },
   headerSubtitle: {

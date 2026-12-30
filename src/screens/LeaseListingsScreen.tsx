@@ -29,6 +29,7 @@ import {
   WatchlistHeartButton,
 } from '../components';
 import { useAsync } from '../hooks/useAsync';
+import { useCustomerSearchTracking } from '../hooks/useCustomerActivity';
 
 import { colors, radius, spacing } from '../theme';
 import type { RentProperty } from '../types/api';
@@ -148,6 +149,57 @@ export function LeaseListingsScreen() {
   const [selectedFurnishing, setSelectedFurnishing] = useState<string[]>([]);
   const [selectedAmenities, setSelectedAmenities] = useState<string[]>([]);
   const [selectedNearby, setSelectedNearby] = useState<string[]>([]);
+  const hasMountedSearchRef = useRef(false);
+  const { updateCriteria, submitCriteria } = useCustomerSearchTracking({
+    listingType: 'LEASE',
+    initialCriteria: {
+      propertyType: 'ALL',
+      listingMode: 'LEASE',
+      sortMode: 'FEATURED',
+      keyword: '',
+    },
+  });
+
+  const currentSearchCriteria = useMemo(
+    () => ({
+      propertyType: selectedType,
+      listingMode,
+      sortMode,
+      keyword: searchQuery.trim(),
+      location: searchQuery.trim(),
+      bedrooms: selectedBedrooms,
+      depositRange: selectedDepositKey,
+      areaRange: selectedAreaKey,
+      preferredFor: selectedPreferredFor,
+      furnishing: selectedFurnishing,
+      amenities: selectedAmenities,
+      nearby: selectedNearby,
+    }),
+    [
+      selectedType,
+      listingMode,
+      sortMode,
+      searchQuery,
+      selectedBedrooms,
+      selectedDepositKey,
+      selectedAreaKey,
+      selectedPreferredFor,
+      selectedFurnishing,
+      selectedAmenities,
+      selectedNearby,
+    ],
+  );
+
+  useEffect(() => {
+    if (!hasMountedSearchRef.current) {
+      hasMountedSearchRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      void updateCriteria(currentSearchCriteria);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [currentSearchCriteria, updateCriteria]);
 
   const toggleMulti = (setter: React.Dispatch<React.SetStateAction<string[]>>, value: string) => {
     setter(prev => (prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]));
@@ -333,419 +385,432 @@ export function LeaseListingsScreen() {
   return (
     <View style={styles.screenBg}>
       <Screen scroll={false} padded={false}>
-      {/* InfoNest Navy App Header */}
-      <View
-        style={[
-          styles.header,
-          { paddingTop: hasStackHeader ? spacing.sm : Math.max(insets.top + spacing.xs, 20) },
-        ]}>
-        <Image
-          source={require('../assets/onboard_villa.jpg')}
-          style={styles.headerBgImage}
-          resizeMode="cover"
-        />
-        <View style={styles.topRow}>
-          <View style={styles.flex}>
-            <View style={styles.brandRow}>
-              <View style={styles.brandDot} />
-              <AppText variant="caption" color="#F5C2C4" style={styles.brandSubtitle}>
-                {hasStackHeader ? 'RESIDENTIAL LEASE' : 'DISCOVER PROPERTIES'}
+        {/* InfoNest Navy App Header */}
+        <View
+          style={[
+            styles.header,
+            { paddingTop: hasStackHeader ? spacing.sm : Math.max(insets.top + spacing.xs, 20) },
+          ]}>
+          <Image
+            source={require('../assets/onboard_villa.jpg')}
+            style={styles.headerBgImage}
+            resizeMode="cover"
+          />
+          <View style={styles.topRow}>
+            <View style={styles.flex}>
+              <View style={styles.brandRow}>
+                <View style={styles.brandDot} />
+                <AppText variant="caption" color="#F5C2C4" style={styles.brandSubtitle}>
+                  {hasStackHeader ? 'RESIDENTIAL LEASE' : 'DISCOVER PROPERTIES'}
+                </AppText>
+              </View>
+              <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle}>
+                Explore Homes
               </AppText>
             </View>
-            <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle}>
-              Explore Homes
-            </AppText>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Pressable
-              style={[styles.sortPill, { backgroundColor: '#940106', borderColor: '#940106' }]}
-              onPress={() => nav.navigate('Enquiry', { listingType: listingMode === 'RENT' ? 'RENT' : 'LEASE' })}
-              accessibilityRole="button"
-              accessibilityLabel="Enquire Now">
-              <Icon name="mail" size={13} color="#FFFFFF" />
-              <AppText variant="caption" color="#FFFFFF" style={styles.sortPillText}>
-                Enquire
-              </AppText>
-            </Pressable>
-            {isOwner ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Pressable
-                style={styles.postBtn}
-                onPress={() => nav.navigate('RentalSubmit', { initialLookingFor: 'LEASE' })}
+                style={[styles.sortPill, { backgroundColor: '#940106', borderColor: '#940106' }]}
+                onPress={() => nav.navigate('Enquiry', { listingType: listingMode === 'RENT' ? 'RENT' : 'LEASE' })}
                 accessibilityRole="button"
-                accessibilityLabel="List Your Property">
-                <Icon name="plusCircle" size={14} color="#17365D" />
-                <AppText variant="caption" color="#17365D" style={styles.postBtnText}>
-                  List Home
-                </AppText>
-              </Pressable>
-            ) : (
-              <Pressable
-                style={[styles.sortPill, activeFilterCount > 0 && { backgroundColor: '#940106', borderColor: '#940106' }]}
-                onPress={() => setFiltersOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Open filters and sort">
-                <Icon name="sliders" size={13} color="#FFFFFF" />
+                accessibilityLabel="Enquire Now">
+                <Icon name="mail" size={13} color="#FFFFFF" />
                 <AppText variant="caption" color="#FFFFFF" style={styles.sortPillText}>
-                  {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
+                  Enquire
                 </AppText>
               </Pressable>
-            )}
+              {isOwner ? (
+                <Pressable
+                  style={styles.postBtn}
+                  onPress={() => nav.navigate('RentalSubmit', { initialLookingFor: 'LEASE' })}
+                  accessibilityRole="button"
+                  accessibilityLabel="List Your Property">
+                  <Icon name="plusCircle" size={14} color="#17365D" />
+                  <AppText variant="caption" color="#17365D" style={styles.postBtnText}>
+                    List Home
+                  </AppText>
+                </Pressable>
+              ) : (
+                <Pressable
+                  style={[styles.sortPill, activeFilterCount > 0 && { backgroundColor: '#940106', borderColor: '#940106' }]}
+                  onPress={() => setFiltersOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open filters and sort">
+                  <Icon name="sliders" size={13} color="#FFFFFF" />
+                  <AppText variant="caption" color="#FFFFFF" style={styles.sortPillText}>
+                    {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
+                  </AppText>
+                </Pressable>
+              )}
+            </View>
+          </View>
+
+          {/* Search Input Bar */}
+          <View style={styles.searchBar}>
+            <Icon name="search" size={17} color="#64748B" />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search area, city, BHK, or villa..."
+              placeholderTextColor="#94A3B8"
+              style={styles.searchInput}
+              clearButtonMode="while-editing"
+              returnKeyType="search"
+              onSubmitEditing={() => {
+                void updateCriteria(currentSearchCriteria).then(() =>
+                  submitCriteria(currentSearchCriteria),
+                );
+              }}
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable
+                onPress={() => setSearchQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search text">
+                <Icon name="x" size={16} color="#64748B" />
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
-        {/* Search Input Bar */}
-        <View style={styles.searchBar}>
-          <Icon name="search" size={17} color="#64748B" />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search area, city, BHK, or villa..."
-            placeholderTextColor="#94A3B8"
-            style={styles.searchInput}
-            clearButtonMode="while-editing"
-          />
-          {searchQuery.length > 0 ? (
-            <Pressable
-              onPress={() => setSearchQuery('')}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search text">
-              <Icon name="x" size={16} color="#64748B" />
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-
-      {/* Filter Chips Strip + Results Bar */}
-      <View style={styles.filterBarWrap}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabScrollContent}>
-          {propertyTypes.map(type => {
-            const active = selectedType === type;
-            const count =
-              type === 'ALL'
-                ? modeScopedProperties.length
-                : modeScopedProperties.filter(
+        {/* Filter Chips Strip + Results Bar */}
+        <View style={styles.filterBarWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabScrollContent}>
+            {propertyTypes.map(type => {
+              const active = selectedType === type;
+              const count =
+                type === 'ALL'
+                  ? modeScopedProperties.length
+                  : modeScopedProperties.filter(
                     p => p.propertyType?.trim().toLowerCase() === type.toLowerCase(),
                   ).length;
 
-            return (
-              <Pressable
-                key={type}
-                onPress={() => setSelectedType(type)}
-                style={[styles.tab, active && styles.tabActive]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}>
-                <AppText
-                  variant="caption"
-                  color={active ? '#FFFFFF' : '#17365D'}
-                  style={styles.tabText}>
-                  {type === 'ALL' ? 'All Types' : type}
-                </AppText>
-                <View style={[styles.badgeCount, active && styles.badgeCountActive]}>
+              return (
+                <Pressable
+                  key={type}
+                  onPress={() => {
+                    setSelectedType(type);
+                    const nextCriteria = { ...currentSearchCriteria, propertyType: type };
+                    void updateCriteria(nextCriteria).then(() => submitCriteria(nextCriteria));
+                  }}
+                  style={[styles.tab, active && styles.tabActive]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}>
                   <AppText
                     variant="caption"
-                    color={active ? '#17365D' : '#64748B'}
-                    style={styles.badgeCountText}>
-                    {count}
+                    color={active ? '#FFFFFF' : '#17365D'}
+                    style={styles.tabText}>
+                    {type === 'ALL' ? 'All Types' : type}
+                  </AppText>
+                  <View style={[styles.badgeCount, active && styles.badgeCountActive]}>
+                    <AppText
+                      variant="caption"
+                      color={active ? '#17365D' : '#64748B'}
+                      style={styles.badgeCountText}>
+                      {count}
+                    </AppText>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* Network / Offline / Stale Status Banner */}
+        <NetworkBanner />
+
+        {/* Main Content States */}
+        {loading && !properties ? (
+          <ScrollView
+            contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom, 12) + 92 }]}
+            showsVerticalScrollIndicator={false}>
+            {[0, 1, 2].map(idx => (
+              <Animated.View key={`explore-skel-${idx}`} style={[styles.skeletonCard, { opacity: shimmerAnim }]}>
+                <View style={styles.skeletonMedia} />
+                <View style={styles.skeletonBody}>
+                  <View style={[styles.skeletonLine, { width: '48%', height: 20 }]} />
+                  <View style={[styles.skeletonLine, { width: '78%', height: 15 }]} />
+                  <View style={[styles.skeletonLine, { width: '58%', height: 12 }]} />
+                  <View style={styles.skeletonGrid} />
+                </View>
+              </Animated.View>
+            ))}
+          </ScrollView>
+        ) : error && (!properties || properties.length === 0) ? (
+          <ErrorView error={error} onRetry={reload} />
+        ) : filtered.length === 0 ? (
+          <EmptyView
+            icon="inbox"
+            title="No Matching Properties"
+            message={
+              searchQuery
+                ? `No properties match "${searchQuery}". Try clearing filters or searching another locality.`
+                : `No properties found under ${selectedType === 'ALL' ? listingMode : selectedType}.`
+            }
+          />
+        ) : (
+          <FlatList
+            data={filtered}
+            keyExtractor={item => `${item.listingType || 'PROP'}-${item.id}`}
+            initialNumToRender={6}
+            maxToRenderPerBatch={6}
+            windowSize={5}
+            updateCellsBatchingPeriod={50}
+            removeClippedSubviews
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: Math.max(insets.bottom, 12) + 92 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            ListHeaderComponent={
+              <View style={styles.resultsBar}>
+                <View style={styles.resultsCountRow}>
+                  <View style={styles.resultsGreenDot} />
+                  <AppText variant="caption" color="#334155" style={styles.resultsCountText}>
+                    {filtered.length} Verified {filtered.length === 1 ? 'Property' : 'Properties'}
                   </AppText>
                 </View>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {/* Network / Offline / Stale Status Banner */}
-      <NetworkBanner />
-
-      {/* Main Content States */}
-      {loading && !properties ? (
-        <ScrollView
-          contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom, 12) + 92 }]}
-          showsVerticalScrollIndicator={false}>
-          {[0, 1, 2].map(idx => (
-            <Animated.View key={`explore-skel-${idx}`} style={[styles.skeletonCard, { opacity: shimmerAnim }]}>
-              <View style={styles.skeletonMedia} />
-              <View style={styles.skeletonBody}>
-                <View style={[styles.skeletonLine, { width: '48%', height: 20 }]} />
-                <View style={[styles.skeletonLine, { width: '78%', height: 15 }]} />
-                <View style={[styles.skeletonLine, { width: '58%', height: 12 }]} />
-                <View style={styles.skeletonGrid} />
+                <Pressable
+                  onPress={cycleSortMode}
+                  style={styles.resultsSortChip}
+                  accessibilityRole="button">
+                  <Icon name="sliders" size={12} color="#17365D" />
+                  <AppText variant="caption" color="#17365D" style={styles.resultsSortText}>
+                    {sortMode === 'FEATURED' ? 'Featured' : sortMode === 'LOW_TO_HIGH' ? 'Price: Low → High' : 'Price: High → Low'}
+                  </AppText>
+                </Pressable>
               </View>
-            </Animated.View>
-          ))}
-        </ScrollView>
-      ) : error && (!properties || properties.length === 0) ? (
-        <ErrorView error={error} onRetry={reload} />
-      ) : filtered.length === 0 ? (
-        <EmptyView
-          icon="inbox"
-          title="No Matching Properties"
-          message={
-            searchQuery
-              ? `No properties match "${searchQuery}". Try clearing filters or searching another locality.`
-              : `No properties found under ${selectedType === 'ALL' ? listingMode : selectedType}.`
-          }
-        />
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={item => `${item.listingType || 'PROP'}-${item.id}`}
-          initialNumToRender={6}
-          maxToRenderPerBatch={6}
-          windowSize={5}
-          updateCellsBatchingPeriod={50}
-          removeClippedSubviews
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: Math.max(insets.bottom, 12) + 92 },
-          ]}
-          showsVerticalScrollIndicator={false}
-          ListHeaderComponent={
-            <View style={styles.resultsBar}>
-              <View style={styles.resultsCountRow}>
-                <View style={styles.resultsGreenDot} />
-                <AppText variant="caption" color="#334155" style={styles.resultsCountText}>
-                  {filtered.length} Verified {filtered.length === 1 ? 'Property' : 'Properties'}
-                </AppText>
-              </View>
-              <Pressable
-                onPress={cycleSortMode}
-                style={styles.resultsSortChip}
-                accessibilityRole="button">
-                <Icon name="sliders" size={12} color="#17365D" />
-                <AppText variant="caption" color="#17365D" style={styles.resultsSortText}>
-                  {sortMode === 'FEATURED' ? 'Featured' : sortMode === 'LOW_TO_HIGH' ? 'Price: Low → High' : 'Price: High → Low'}
-                </AppText>
-              </Pressable>
-            </View>
-          }
-          refreshControl={
-            <RefreshControl
-              refreshing={loading}
-              onRefresh={reload}
-              colors={['#17365D']}
-              tintColor="#17365D"
-            />
-          }
-          renderItem={({ item }) => {
-            const isLease = String(item.listingType || '').toUpperCase() === 'LEASE';
-            const listingType = isLease ? 'LEASE' : 'RENT';
-            const directImage =
-              (typeof item.primaryImageUrl === 'string' && item.primaryImageUrl) ||
-              (typeof item.imageUrl === 'string' && item.imageUrl) ||
-              (typeof (item as any).coverImageUrl === 'string' && (item as any).coverImageUrl);
+            }
+            refreshControl={
+              <RefreshControl
+                refreshing={loading}
+                onRefresh={reload}
+                colors={['#17365D']}
+                tintColor="#17365D"
+              />
+            }
+            renderItem={({ item }) => {
+              const isLease = String(item.listingType || '').toUpperCase() === 'LEASE';
+              const listingType = isLease ? 'LEASE' : 'RENT';
+              const directImage =
+                (typeof item.primaryImageUrl === 'string' && item.primaryImageUrl) ||
+                (typeof item.imageUrl === 'string' && item.imageUrl) ||
+                (typeof (item as any).coverImageUrl === 'string' && (item as any).coverImageUrl);
 
-            const rawMedia = Array.isArray(item.media) && item.media.length > 0
-              ? item.media
-              : Array.isArray((item as any).mediaFiles) && (item as any).mediaFiles.length > 0
-                ? (item as any).mediaFiles
-                : [];
+              const rawMedia = Array.isArray(item.media) && item.media.length > 0
+                ? item.media
+                : Array.isArray((item as any).mediaFiles) && (item as any).mediaFiles.length > 0
+                  ? (item as any).mediaFiles
+                  : [];
 
-            const coverMedia = getCoverImageMedia(rawMedia);
-            const resolvedFromMedia = rentMediaUrl(
-              coverMedia?.fileUrl ||
+              const coverMedia = getCoverImageMedia(rawMedia);
+              const resolvedFromMedia = rentMediaUrl(
+                coverMedia?.fileUrl ||
                 coverMedia?.mediaUrl ||
                 coverMedia?.url ||
                 coverMedia?.path ||
                 coverMedia?.filePath,
-            );
+              );
 
-            const imgUrl = (directImage ? rentMediaUrl(directImage) : resolvedFromMedia) || '';
-            const primaryPrice = isLease
-              ? item.leaseAmount || item.depositAmount || (item as any).securityDeposit || item.monthlyRent
-              : item.monthlyRent || item.depositAmount || (item as any).securityDeposit || item.leaseAmount;
-            const priceStr = primaryPrice ? formatCurrency(primaryPrice) : '';
-            const locationStr = [item.area, item.city].filter(Boolean).join(', ') || 'Bengaluru';
-            const titleStr =
-              item.aboutProperty ||
-              item.propertyTitle ||
-              `${item.bedroomType || ''} ${item.propertyType || 'Property'}`.trim() ||
-              'Verified Residence';
-            const bhkLabel = item.bedroomType || (item.noOfBedrooms ? `${item.noOfBedrooms} BHK` : null);
-            const durationStr = isLease ? (item.leaseDuration || item.depositDuration || 'Fixed Lease') : 'Lease';
+              const imgUrl = (directImage ? rentMediaUrl(directImage) : resolvedFromMedia) || '';
+              const primaryPrice = isLease
+                ? item.leaseAmount || item.depositAmount || (item as any).securityDeposit || item.monthlyRent
+                : item.monthlyRent || item.depositAmount || (item as any).securityDeposit || item.leaseAmount;
+              const priceStr = primaryPrice ? formatCurrency(primaryPrice) : '';
+              const locationStr = [item.area, item.city].filter(Boolean).join(', ') || 'Bengaluru';
+              const titleStr =
+                item.aboutProperty ||
+                item.propertyTitle ||
+                `${item.bedroomType || ''} ${item.propertyType || 'Property'}`.trim() ||
+                'Verified Residence';
+              const bhkLabel = item.bedroomType || (item.noOfBedrooms ? `${item.noOfBedrooms} BHK` : null);
+              const durationStr = isLease ? (item.leaseDuration || item.depositDuration || 'Fixed Lease') : 'Lease';
 
-            return (
-              <Pressable
-                style={({ pressed }) => [styles.card, pressed && { opacity: 0.96 }]}
-                onPress={() =>
-                  nav.navigate('RentDetail', { id: item.id, listingType, initialImageUrl: imgUrl || undefined })
-                }
-                accessibilityRole="button"
-                accessibilityLabel={`${titleStr}, ${priceStr} in ${locationStr}`}>
-                {/* Spacious 16:9 Media Cover */}
-                <View style={styles.imageContainer}>
-                  <RemoteImage
-                    uri={imgUrl}
-                    fallbackText="No photo uploaded"
-                    showLoadingText={false}
-                    style={styles.image}
-                    aspectRatio={16 / 9}
-                    rounded={false}
-                  />
-                  <View style={styles.badgeRow}>
-                    <View style={styles.leftImageBadges}>
-                      <View style={[styles.leaseTag, isLease ? styles.tagTeal : styles.tagNavy]}>
-                        <AppText variant="caption" color="#FFFFFF" style={styles.badgeText}>
-                          {isLease ? 'FOR LEASE' : 'FOR RENT'}
-                        </AppText>
-                      </View>
-                      <View style={styles.verifiedGlassTag}>
-                        <Icon name="shield" size={10} color="#FFFFFF" />
-                        <AppText variant="caption" color="#FFFFFF" style={styles.verifiedGlassText}>
-                          Verified
-                        </AppText>
-                      </View>
-                    </View>
-                    <WatchlistHeartButton
-                      item={{
-                        id: item.id,
-                        listingType,
-                        title: titleStr,
-                        price: primaryPrice || 0,
-                        location: locationStr,
-                        propertyType: item.propertyType,
-                        bedroomType: item.bedroomType,
-                        areaSqft: item.areaSqft,
-                        noOfBedrooms: item.noOfBedrooms,
-                        noOfBathrooms: item.noOfBathrooms,
-                        amenities: item.amenities,
-                        isPremium: isLease,
-                        imageUrl: imgUrl,
-                        addedAt: new Date().toISOString(),
-                      }}
-                      size={34}
-                      iconSize={16}
+              return (
+                <Pressable
+                  style={({ pressed }) => [styles.card, pressed && { opacity: 0.96 }]}
+                  onPress={() =>
+                    nav.navigate('RentDetail', { id: item.id, listingType, initialImageUrl: imgUrl || undefined })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`${titleStr}, ${priceStr} in ${locationStr}`}>
+                  {/* Spacious 16:9 Media Cover */}
+                  <View style={styles.imageContainer}>
+                    <RemoteImage
+                      uri={imgUrl}
+                      fallbackText="No photo uploaded"
+                      showLoadingText={false}
+                      style={styles.image}
+                      aspectRatio={16 / 9}
+                      rounded={false}
                     />
-                  </View>
-                  <View style={styles.bottomImageBadges}>
-                    <View style={styles.imageDarkPill}>
-                      <Icon name="mapPin" size={11} color="#FFFFFF" />
-                      <AppText variant="caption" color="#FFFFFF" style={styles.imageDarkPillText} numberOfLines={1}>
-                        {item.city || locationStr}
-                      </AppText>
-                    </View>
-                    {rawMedia.length > 0 ? (
-                      <View style={styles.imageDarkPill}>
-                        <Icon name="image" size={11} color="#FFFFFF" />
-                        <AppText variant="caption" color="#FFFFFF" style={styles.imageDarkPillText}>
-                          {rawMedia.length}
-                        </AppText>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-
-                {/* Content Body */}
-                <View style={styles.cardBody}>
-                  <View style={styles.priceRow}>
-                    <View style={styles.priceWrap}>
-                      <AppText variant="h3" color="#17365D" style={styles.priceText} numberOfLines={1}>
-                        {priceStr}
-                      </AppText>
-                    </View>
-                  </View>
-
-                  <AppText variant="label" color="#0F172A" numberOfLines={1} style={styles.title}>
-                    {titleStr}
-                  </AppText>
-
-                  <View style={styles.locationRow}>
-                    <Icon name="mapPin" size={13} color="#940106" />
-                    <AppText variant="caption" color="#64748B" numberOfLines={1} style={styles.locationText}>
-                      {locationStr}
-                    </AppText>
-                  </View>
-
-                  {/* Feature & Specification Strip (NoBroker-style 3-Col) */}
-                  <View style={styles.nbSpecStrip}>
-                    <View style={styles.nbSpecCol}>
-                      <View style={styles.nbSpecIconRow}>
-                        <Icon name="bed" size={12} color="#17365D" />
-                        <AppText variant="label" color="#17365D" numberOfLines={1}>
-                          {bhkLabel || item.propertyType || 'Home'}
-                        </AppText>
-                      </View>
-                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                        Config
-                      </AppText>
-                    </View>
-                    <View style={styles.nbSpecDivider} />
-                    <View style={styles.nbSpecCol}>
-                      <View style={styles.nbSpecIconRow}>
-                        <Icon name="maximize" size={11} color="#0F172A" />
-                        <AppText variant="label" color="#0F172A" numberOfLines={1}>
-                          {item.areaSqft ? formatSqft(item.areaSqft) : 'Standard'}
-                        </AppText>
-                      </View>
-                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                        Built-up Area
-                      </AppText>
-                    </View>
-                    <View style={styles.nbSpecDivider} />
-                    <View style={styles.nbSpecCol}>
-                      <View style={styles.nbSpecIconRow}>
-                        <Icon name="home" size={11} color="#0F172A" />
-                        <AppText variant="label" color="#0F172A" numberOfLines={1}>
-                          {item.furnishingType || 'Standard'}
-                        </AppText>
-                      </View>
-                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                        Furnishing
-                      </AppText>
-                    </View>
-                  </View>
-
-                  {Array.isArray(item.amenities) && item.amenities.length > 0 ? (
-                    <View style={styles.amenityPreviewRow}>
-                      {item.amenities.slice(0, 3).map((amenity, aIdx) => (
-                        <View key={`am-${aIdx}`} style={styles.amenityMiniChip}>
-                          <AppText variant="caption" color="#475569" style={styles.amenityMiniText} numberOfLines={1}>
-                            {String(amenity)}
+                    <View style={styles.badgeRow}>
+                      <View style={styles.leftImageBadges}>
+                        <View style={[styles.leaseTag, isLease ? styles.tagTeal : styles.tagNavy]}>
+                          <AppText variant="caption" color="#FFFFFF" style={styles.badgeText}>
+                            {isLease ? 'FOR LEASE' : 'FOR RENT'}
                           </AppText>
                         </View>
-                      ))}
-                      {item.amenities.length > 3 ? (
-                        <AppText variant="caption" color="#17365D" style={styles.amenityMoreText}>
-                          +{item.amenities.length - 3} more
-                        </AppText>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  {/* Footer CTA + Owner Contact */}
-                  <View style={styles.cardFooterRow}>
-                    <View style={{ flex: 1 }}>
-                      <OwnerContactCard
-                        propertyId={item.id}
-                        propertyType={listingType}
-                        propertyTitle={titleStr}
-                        propertyLocation={locationStr}
-                        propertyPrice={primaryPrice ?? undefined}
-                        propertyCategory={item.propertyType}
-                        compact
+                        <View style={styles.verifiedGlassTag}>
+                          <Icon name="shield" size={10} color="#FFFFFF" />
+                          <AppText variant="caption" color="#FFFFFF" style={styles.verifiedGlassText}>
+                            Verified
+                          </AppText>
+                        </View>
+                      </View>
+                      <WatchlistHeartButton
+                        item={{
+                          id: item.id,
+                          listingType,
+                          title: titleStr,
+                          price: primaryPrice || 0,
+                          location: locationStr,
+                          propertyType: item.propertyType,
+                          bedroomType: item.bedroomType,
+                          areaSqft: item.areaSqft,
+                          noOfBedrooms: item.noOfBedrooms,
+                          noOfBathrooms: item.noOfBathrooms,
+                          furnishingType: item.furnishingType,
+                          city: item.city,
+                          mediaCount: rawMedia.length,
+                          amenities: item.amenities,
+                          isPremium: isLease,
+                          imageUrl: imgUrl,
+                          addedAt: new Date().toISOString(),
+                        }}
+                        size={34}
+                        iconSize={16}
                       />
                     </View>
-                    <Pressable
-                      onPress={() =>
-                        nav.navigate('RentDetail', { id: item.id, listingType, initialImageUrl: imgUrl || undefined })
-                      }
-                      style={styles.detailsPillBtn}
-                      accessibilityRole="button">
-                      <AppText variant="caption" color="#FFFFFF" style={styles.detailsPillText}>
-                        Details
-                      </AppText>
-                      <Icon name="arrowRight" size={12} color="#FFFFFF" />
-                    </Pressable>
+                    <View style={styles.bottomImageBadges}>
+                      <View style={styles.imageDarkPill}>
+                        <Icon name="mapPin" size={11} color="#FFFFFF" />
+                        <AppText variant="caption" color="#FFFFFF" style={styles.imageDarkPillText} numberOfLines={1}>
+                          {item.city || locationStr}
+                        </AppText>
+                      </View>
+                      {rawMedia.length > 0 ? (
+                        <View style={styles.imageDarkPill}>
+                          <Icon name="image" size={11} color="#FFFFFF" />
+                          <AppText variant="caption" color="#FFFFFF" style={styles.imageDarkPillText}>
+                            {rawMedia.length}
+                          </AppText>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              </Pressable>
-            );
-          }}
-        />
-      )}
+
+                  {/* Content Body */}
+                  <View style={styles.cardBody}>
+                    <View style={styles.priceRow}>
+                      <View style={styles.priceWrap}>
+                        <AppText variant="h3" color="#17365D" style={styles.priceText} numberOfLines={1}>
+                          {priceStr}
+                        </AppText>
+                      </View>
+                    </View>
+
+                    {/* <AppText variant="description" color="#334155" style={styles.title}>
+                    {titleStr}
+                  </AppText> */}
+
+                    <View style={styles.locationRow}>
+                      <Icon name="mapPin" size={13} color="#940106" />
+                      <AppText variant="caption" color="#64748B" numberOfLines={1} style={styles.locationText}>
+                        {locationStr}
+                      </AppText>
+                    </View>
+
+                    {/* Feature & Specification Strip (NoBroker-style 3-Col) */}
+                    <View style={styles.nbSpecStrip}>
+                      <View style={styles.nbSpecCol}>
+                        <View style={styles.nbSpecIconRow}>
+                          <Icon name="bed" size={12} color="#17365D" />
+                          <AppText variant="label" color="#17365D" numberOfLines={1}>
+                            {bhkLabel || item.propertyType || 'Home'}
+                          </AppText>
+                        </View>
+                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                          Config
+                        </AppText>
+                      </View>
+                      <View style={styles.nbSpecDivider} />
+                      <View style={styles.nbSpecCol}>
+                        <View style={styles.nbSpecIconRow}>
+                          <Icon name="maximize" size={11} color="#0F172A" />
+                          <AppText variant="label" color="#0F172A" numberOfLines={1}>
+                            {item.areaSqft ? formatSqft(item.areaSqft) : 'Standard'}
+                          </AppText>
+                        </View>
+                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                          Built-up Area
+                        </AppText>
+                      </View>
+                      <View style={styles.nbSpecDivider} />
+                      <View style={styles.nbSpecCol}>
+                        <View style={styles.nbSpecIconRow}>
+                          <Icon name="home" size={11} color="#0F172A" />
+                          <AppText variant="label" color="#0F172A" numberOfLines={1}>
+                            {item.furnishingType || 'Standard'}
+                          </AppText>
+                        </View>
+                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                          Furnishing
+                        </AppText>
+                      </View>
+                    </View>
+
+                    {Array.isArray(item.amenities) && item.amenities.length > 0 ? (
+                      <View style={styles.amenityPreviewRow}>
+                        {item.amenities.slice(0, 3).map((amenity, aIdx) => (
+                          <View key={`am-${aIdx}`} style={styles.amenityMiniChip}>
+                            <AppText variant="caption" color="#475569" style={styles.amenityMiniText} numberOfLines={1}>
+                              {String(amenity)}
+                            </AppText>
+                          </View>
+                        ))}
+                        {item.amenities.length > 3 ? (
+                          <AppText variant="caption" color="#17365D" style={styles.amenityMoreText}>
+                            +{item.amenities.length - 3} more
+                          </AppText>
+                        ) : null}
+                      </View>
+                    ) : null}
+
+                    {/* Footer CTA + Owner Contact */}
+                    <View style={styles.cardFooterRow}>
+                      <View style={{ flex: 1 }}>
+                        <OwnerContactCard
+                          propertyId={item.id}
+                          propertyType={listingType}
+                          propertyTitle={titleStr}
+                          propertyLocation={locationStr}
+                          propertyPrice={primaryPrice ?? undefined}
+                          propertyCategory={item.propertyType}
+                          compact
+                        />
+                      </View>
+                      <Pressable
+                        onPress={() =>
+                          nav.navigate('RentDetail', { id: item.id, listingType, initialImageUrl: imgUrl || undefined })
+                        }
+                        style={styles.detailsPillBtn}
+                        accessibilityRole="button">
+                        <AppText variant="caption" color="#FFFFFF" style={styles.detailsPillText}>
+                          Details
+                        </AppText>
+                        <Icon name="arrowRight" size={12} color="#FFFFFF" />
+                      </Pressable>
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            }}
+          />
+        )}
       </Screen>
 
       {/* NoBroker-Style Filters & Sort Bottom Sheet Modal */}
@@ -914,7 +979,14 @@ export function LeaseListingsScreen() {
               <Pressable onPress={clearAllFilters} style={{ height: 44, paddingHorizontal: 18, borderRadius: 10, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' }}>
                 <AppText variant="label" color="#334155" style={{ fontWeight: '700' }}>Clear</AppText>
               </Pressable>
-              <Pressable onPress={() => setFiltersOpen(false)} style={{ flex: 1, height: 44, borderRadius: 10, backgroundColor: '#17365D', alignItems: 'center', justifyContent: 'center' }}>
+              <Pressable
+                onPress={() => {
+                  setFiltersOpen(false);
+                  void updateCriteria(currentSearchCriteria).then(() =>
+                    submitCriteria(currentSearchCriteria),
+                  );
+                }}
+                style={{ flex: 1, height: 44, borderRadius: 10, backgroundColor: '#17365D', alignItems: 'center', justifyContent: 'center' }}>
                 <AppText variant="label" color="#FFFFFF" style={{ fontWeight: '700' }}>
                   Show {filtered.length} Properties
                 </AppText>
@@ -1172,9 +1244,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   title: {
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 3,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '400',
+    marginBottom: 6,
   },
   locationRow: {
     flexDirection: 'row',

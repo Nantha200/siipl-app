@@ -19,13 +19,14 @@ import {
   Button,
   ErrorView,
   Icon,
+  OwnerContactCard,
   RemoteImage,
   Screen,
 } from '../components';
 import { colors, radius, spacing } from '../theme';
 import type { RentListingType } from '../types/api';
 import type { RootStackParamList } from '../types/navigation';
-import { formatCurrency } from '../utils/format';
+import { formatCurrency, formatSqft } from '../utils/format';
 import { resolveMediaUrl } from '../utils/media';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -40,7 +41,7 @@ function getInterestStatusBadge(status?: string): {
   if (!norm) return null;
   switch (norm) {
     case 'OPEN':
-      return { label: 'OPEN', bg: '#EFF6FF', text: '#1D4ED8', border: '#BFDBFE' };
+      return null;
     case 'REFOLLOWUP':
       return { label: 'REFOLLOW-UP', bg: '#FFFBEB', text: '#B45309', border: '#FDE68A' };
     case 'CONVERTED':
@@ -249,19 +250,14 @@ export function WatchlistScreen() {
           }
           renderItem={({ item }) => {
             const isLease = item.listingType === 'LEASE';
-            const priceStr = item.price ? formatCurrency(item.price) : 'On request';
-            const priceTerm = isLease ? '/lease' : '/month';
+            const priceStr = item.price && item.price > 0 ? formatCurrency(item.price) : '';
 
             const rawImg = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
             const photoUri = rawImg ? resolveMediaUrl(rawImg) : '';
 
             const bedroomsLabel = item.bedroomType || (item.noOfBedrooms ? `${item.noOfBedrooms} BHK` : null);
-            const areaLabel = item.areaSqft && item.areaSqft > 0 ? `${item.areaSqft.toLocaleString()} sq ft` : null;
-            const bathsLabel =
-              item.noOfBathrooms && item.noOfBathrooms > 0
-                ? `${item.noOfBathrooms} ${item.noOfBathrooms === 1 ? 'Bath' : 'Baths'}`
-                : null;
-            const hasAnySpecs = Boolean(bedroomsLabel || areaLabel || bathsLabel);
+            const areaLabel = item.areaSqft && item.areaSqft > 0 ? formatSqft(item.areaSqft) : 'Standard';
+            const furnishingLabel = item.furnishingType || 'Standard';
 
             return (
               <Pressable
@@ -285,36 +281,57 @@ export function WatchlistScreen() {
                     rounded={false}
                   />
 
-                  <View style={[styles.typeBadge, isLease ? styles.typeBadgeTeal : styles.typeBadgeNavy]}>
-                    {item.isPremium ? (
-                      <Icon name="crown" size={11} color="#FFFFFF" strokeWidth={1.8} />
-                    ) : null}
-                    <AppText style={styles.typeBadgeText}>
-                      {isLease ? 'FOR LEASE' : item.propertyType ? item.propertyType.toUpperCase() : 'FOR LEASE'}
-                    </AppText>
-                  </View>
-
-                  <View
-                    style={styles.heartButtonCircle}
-                    accessibilityLabel="Saved in watchlist">
-                    <Icon name="heart" size={16} color="#EF4444" fill="#EF4444" strokeWidth={0} />
-                  </View>
-
-                  {item.location ? (
-                    <View style={styles.imageBottomPill}>
-                      <Icon name="mapPin" size={11} color="#FFFFFF" />
-                      <AppText variant="caption" color="#FFFFFF" style={styles.imageBottomPillText} numberOfLines={1}>
-                        {item.location}
+                  <View style={styles.leftImageBadges}>
+                    <View style={[styles.typeBadge, isLease ? styles.typeBadgeTeal : styles.typeBadgeNavy]}>
+                      <AppText style={styles.typeBadgeText}>
+                        {isLease ? 'FOR LEASE' : 'FOR RENT'}
                       </AppText>
                     </View>
-                  ) : null}
+                    <View style={styles.verifiedGlassTag}>
+                      <Icon name="shield" size={10} color="#FFFFFF" />
+                      <AppText variant="caption" color="#FFFFFF" style={styles.verifiedGlassText}>
+                        Verified
+                      </AppText>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    style={({ pressed }) => [styles.heartButtonCircle, pressed && { opacity: 0.85 }]}
+                    onPress={() => setConfirmRemoveItem(item)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove from watchlist">
+                    <Icon name="heart" size={16} color="#EF4444" fill="#EF4444" strokeWidth={0} />
+                  </Pressable>
+
+                  <View style={styles.bottomImageBadges}>
+                    {item.city || item.location ? (
+                      <View style={styles.imageBottomPill}>
+                        <Icon name="mapPin" size={11} color="#FFFFFF" />
+                        <AppText variant="caption" color="#FFFFFF" style={styles.imageBottomPillText} numberOfLines={1}>
+                          {item.city || item.location}
+                        </AppText>
+                      </View>
+                    ) : <View />}
+                    {item.mediaCount && item.mediaCount > 0 ? (
+                      <View style={styles.imageBottomPill}>
+                        <Icon name="image" size={11} color="#FFFFFF" />
+                        <AppText variant="caption" color="#FFFFFF" style={styles.imageBottomPillText}>
+                          {item.mediaCount}
+                        </AppText>
+                      </View>
+                    ) : null}
+                  </View>
                 </View>
 
                 <View style={styles.cardContent}>
                   <View style={styles.priceTopRow}>
                     <View style={styles.priceRow}>
-                      <AppText style={styles.priceAmount}>{priceStr}</AppText>
-                      <AppText style={styles.priceTerm}>{priceTerm}</AppText>
+                      {priceStr ? (
+                        <AppText style={styles.priceAmount} numberOfLines={1}>
+                          {priceStr}
+                        </AppText>
+                      ) : null}
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       {(() => {
@@ -328,17 +345,8 @@ export function WatchlistScreen() {
                           </View>
                         );
                       })()}
-                      {item.propertyType ? (
-                        <View style={styles.categoryChip}>
-                          <AppText style={styles.categoryChipText}>{item.propertyType}</AppText>
-                        </View>
-                      ) : null}
                     </View>
                   </View>
-
-                  <AppText style={styles.propertyTitle} numberOfLines={1}>
-                    {item.title}
-                  </AppText>
 
                   {item.location ? (
                     <View style={styles.locationRow}>
@@ -349,45 +357,43 @@ export function WatchlistScreen() {
                     </View>
                   ) : null}
 
-                  {hasAnySpecs ? (
-                    <View style={styles.nbSpecStrip}>
-                      <View style={styles.nbSpecCol}>
-                        <View style={styles.nbSpecIconRow}>
-                          <Icon name="bed" size={12} color="#17365D" />
-                          <AppText variant="label" color="#17365D" numberOfLines={1}>
-                            {bedroomsLabel || item.propertyType || 'Home'}
-                          </AppText>
-                        </View>
-                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                          Config
+                  <View style={styles.nbSpecStrip}>
+                    <View style={styles.nbSpecCol}>
+                      <View style={styles.nbSpecIconRow}>
+                        <Icon name="bed" size={12} color="#17365D" />
+                        <AppText variant="label" color="#17365D" numberOfLines={1}>
+                          {bedroomsLabel || item.propertyType || 'Home'}
                         </AppText>
                       </View>
-                      <View style={styles.nbSpecDivider} />
-                      <View style={styles.nbSpecCol}>
-                        <View style={styles.nbSpecIconRow}>
-                          <Icon name="maximize" size={11} color="#0F172A" />
-                          <AppText variant="label" color="#0F172A" numberOfLines={1}>
-                            {areaLabel || 'Standard'}
-                          </AppText>
-                        </View>
-                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                          Area
-                        </AppText>
-                      </View>
-                      <View style={styles.nbSpecDivider} />
-                      <View style={styles.nbSpecCol}>
-                        <View style={styles.nbSpecIconRow}>
-                          <Icon name={bathsLabel ? 'bath' : 'home'} size={11} color="#0F172A" />
-                          <AppText variant="label" color="#0F172A" numberOfLines={1}>
-                            {bathsLabel || 'Lease'}
-                          </AppText>
-                        </View>
-                        <AppText variant="caption" color="#64748B" numberOfLines={1}>
-                          {bathsLabel ? 'Baths' : 'Listing'}
-                        </AppText>
-                      </View>
+                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                        Config
+                      </AppText>
                     </View>
-                  ) : null}
+                    <View style={styles.nbSpecDivider} />
+                    <View style={styles.nbSpecCol}>
+                      <View style={styles.nbSpecIconRow}>
+                        <Icon name="maximize" size={11} color="#0F172A" />
+                        <AppText variant="label" color="#0F172A" numberOfLines={1}>
+                          {areaLabel}
+                        </AppText>
+                      </View>
+                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                        Built-up Area
+                      </AppText>
+                    </View>
+                    <View style={styles.nbSpecDivider} />
+                    <View style={styles.nbSpecCol}>
+                      <View style={styles.nbSpecIconRow}>
+                        <Icon name="home" size={11} color="#0F172A" />
+                        <AppText variant="label" color="#0F172A" numberOfLines={1}>
+                          {furnishingLabel}
+                        </AppText>
+                      </View>
+                      <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                        Furnishing
+                      </AppText>
+                    </View>
+                  </View>
 
                   {Array.isArray(item.amenities) && item.amenities.length > 0 ? (
                     <View style={styles.amenityPreviewRow}>
@@ -407,6 +413,17 @@ export function WatchlistScreen() {
                   ) : null}
 
                   <View style={styles.actionsRow}>
+                    <View style={{ flex: 1 }}>
+                      <OwnerContactCard
+                        propertyId={item.id}
+                        propertyType={(item.listingType as RentListingType) || 'RENT'}
+                        propertyTitle={item.title}
+                        propertyLocation={item.location}
+                        propertyPrice={item.price || undefined}
+                        propertyCategory={item.propertyType}
+                        compact
+                      />
+                    </View>
                     <Pressable
                       style={({ pressed }) => [styles.viewDetailsBtn, pressed && { opacity: 0.9 }]}
                       onPress={() =>
@@ -417,7 +434,7 @@ export function WatchlistScreen() {
                         })
                       }
                       accessibilityRole="button">
-                      <AppText style={styles.viewDetailsBtnText}>View Details</AppText>
+                      <AppText style={styles.viewDetailsBtnText}>Details</AppText>
                       <Icon name="arrowRight" size={14} color="#FFFFFF" strokeWidth={2.2} />
                     </Pressable>
 
@@ -696,16 +713,43 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 0,
   },
-  typeBadge: {
+  leftImageBadges: {
     position: 'absolute',
     top: 12,
     left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  typeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 10,
+  },
+  verifiedGlassTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  verifiedGlassText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  bottomImageBadges: {
+    position: 'absolute',
+    bottom: 10,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   typeBadgeNavy: {
     backgroundColor: 'rgba(23, 54, 93, 0.92)',
@@ -820,19 +864,19 @@ const styles = StyleSheet.create({
     borderTopColor: '#EDF2F7',
   },
   viewDetailsBtn: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     backgroundColor: '#17365D',
-    paddingVertical: 10,
-    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
   },
   viewDetailsBtnText: {
     color: '#FFFFFF',
     fontWeight: '800',
-    fontSize: 13,
+    fontSize: 12,
   },
   iconCircleBtn: {
     width: 38,
@@ -955,9 +999,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   imageBottomPill: {
-    position: 'absolute',
-    bottom: 10,
-    left: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

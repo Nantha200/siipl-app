@@ -423,6 +423,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   heroTitle: {
+    fontWeight: '900',
     marginBottom: 2,
   },
   heroSub: {

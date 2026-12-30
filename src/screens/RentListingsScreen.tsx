@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -16,6 +16,7 @@ import { isPropertyAvailableForCustomer } from '../utils/propertyOccupancyStore'
 import { sessionStore } from '../api/auth';
 import { AppText, Card, EmptyView, ErrorView, Icon, LoadingView, NetworkBanner, OwnerContactCard, RemoteImage, Screen, WatchlistHeartButton } from '../components';
 import { useAsync } from '../hooks/useAsync';
+import { useCustomerSearchTracking } from '../hooks/useCustomerActivity';
 
 import { colors, radius, shadow, spacing } from '../theme';
 import type { RentListingType, RentProperty } from '../types/api';
@@ -36,6 +37,27 @@ export function RentListingsScreen() {
   const isOwner = session?.user?.role === 'OWNER' || session?.user?.role === 'ADMIN';
   const [selectedType, setSelectedType] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const hasMountedSearchRef = useRef(false);
+  const { updateCriteria, submitCriteria } = useCustomerSearchTracking({
+    listingType: 'RENT',
+    initialCriteria: { propertyType: 'ALL', keyword: '' },
+  });
+
+  useEffect(() => {
+    if (!hasMountedSearchRef.current) {
+      hasMountedSearchRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      const trimmed = searchQuery.trim();
+      void updateCriteria({
+        propertyType: selectedType,
+        keyword: trimmed,
+        location: trimmed,
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [searchQuery, selectedType, updateCriteria]);
 
   const { data: properties, loading, error, reload } = useAsync<RentProperty[]>(
     () => getRentProperties(),
@@ -125,6 +147,12 @@ export function RentListingsScreen() {
               placeholderTextColor={colors.muted}
               style={styles.searchInput}
               clearButtonMode="while-editing"
+              returnKeyType="search"
+              onSubmitEditing={() => {
+                const trimmed = searchQuery.trim();
+                const criteria = { propertyType: selectedType, keyword: trimmed, location: trimmed };
+                void updateCriteria(criteria).then(() => submitCriteria(criteria));
+              }}
             />
             {searchQuery.length > 0 ? (
               <Pressable
@@ -175,7 +203,12 @@ export function RentListingsScreen() {
             return (
               <Pressable
                 key={type}
-                onPress={() => setSelectedType(type)}
+                onPress={() => {
+                  setSelectedType(type);
+                  const trimmed = searchQuery.trim();
+                  const criteria = { propertyType: type, keyword: trimmed, location: trimmed };
+                  void updateCriteria(criteria).then(() => submitCriteria(criteria));
+                }}
                 style={[styles.tab, active && styles.tabActive]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}>
@@ -397,10 +430,10 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   brandDot: {
-    width: 6,
-    height: 6,
+    width: 7,
+    height: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+    backgroundColor: '#940106',
   },
   brandSubtitle: {
     fontWeight: '800',

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, StyleSheet, View, ViewStyle } from 'react-native';
-import Video from 'react-native-video';
+import { StyleSheet, View, ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { colors } from '../theme';
 import { RemoteImage } from './RemoteImage';
@@ -138,36 +137,26 @@ video{display:block;width:100%;height:100%;object-fit:contain;background:#111;po
 
   return (
     <View style={[styles.videoFrame, style, { aspectRatio }]}>
-      {Platform.OS === 'ios' ? (
-        <WebView
-          source={webVideoSource}
-          style={StyleSheet.absoluteFill}
-          javaScriptEnabled
-          allowsInlineMediaPlayback
-          mediaPlaybackRequiresUserAction={false}
-          scrollEnabled={false}
-          bounces={false}
-          allowsLinkPreview={false}
-          onShouldStartLoadWithRequest={req => req.url === 'about:blank' || req.url.startsWith('data:')}
-          onMessage={event => {
-            if (event.nativeEvent.data === 'video-error') setVideoError(true);
-          }}
-          onError={() => setVideoError(true)}
-        />
-      ) : (
-        <Video
-          source={{ uri: cleanUri }}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-          controls
-          paused={!isActive}
-          playInBackground={false}
-          playWhenInactive={false}
-          useTextureView
-          shutterColor="transparent"
-          onError={() => setVideoError(true)}
-        />
-      )}
+      <WebView
+        source={webVideoSource}
+        style={StyleSheet.absoluteFill}
+        originWhitelist={['*']}
+        javaScriptEnabled
+        domStorageEnabled
+        allowsInlineMediaPlayback
+        allowsFullscreenVideo
+        mediaPlaybackRequiresUserAction={false}
+        mixedContentMode="compatibility"
+        scrollEnabled={false}
+        bounces={false}
+        overScrollMode="never"
+        allowsLinkPreview={false}
+        onShouldStartLoadWithRequest={req => req.url === 'about:blank' || req.url.startsWith('data:')}
+        onMessage={event => {
+          if (event.nativeEvent.data === 'video-error') setVideoError(true);
+        }}
+        onError={() => setVideoError(true)}
+      />
     </View>
   );
 }

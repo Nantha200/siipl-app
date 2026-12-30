@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -976,14 +977,26 @@ export function AuthPortalScreen() {
             style={[styles.primaryCta, loading && styles.ctaDisabled]}
             onPress={handleAction}
             disabled={loading}
-            accessibilityRole="button">
-            <AppText variant="label" color={colors.white} style={styles.ctaLabel}>
-              {activeTab === 'login'
-                ? 'Login  →'
-                : role === 'OWNER'
-                  ? 'Register as Owner  →'
-                  : 'Create Account  →'}
-            </AppText>
+            accessibilityRole="button"
+            accessibilityState={{ disabled: loading, busy: loading }}>
+            <View style={styles.ctaContent}>
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.white} style={styles.ctaSpinner} />
+              ) : null}
+              <AppText variant="label" color={colors.white} style={styles.ctaLabel}>
+                {loading
+                  ? activeTab === 'login'
+                    ? 'Logging in...'
+                    : role === 'OWNER'
+                      ? 'Registering...'
+                      : 'Creating Account...'
+                  : activeTab === 'login'
+                    ? 'Login  →'
+                    : role === 'OWNER'
+                      ? 'Register as Owner  →'
+                      : 'Create Account  →'}
+              </AppText>
+            </View>
           </Pressable>
 
           {/* Bottom Switcher */}
@@ -1514,6 +1527,14 @@ const styles = StyleSheet.create({
   },
   ctaDisabled: {
     opacity: 0.7,
+  },
+  ctaContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ctaSpinner: {
+    marginRight: spacing.sm,
   },
   ctaLabel: {
     fontSize: 15,

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -29,7 +29,7 @@ export function OwnerListingsScreen() {
             PROPERTY PORTFOLIO
           </AppText>
         </View>
-        <AppText variant="h1" color={colors.ink} style={styles.headerTitle}>
+        <AppText variant="h2" color={colors.ink} style={styles.headerTitle}>
           My Listed Properties
         </AppText>
         <AppText variant="body" color={colors.muted} style={styles.headerSubtitle}>
@@ -117,10 +117,10 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   brandDot: {
-    width: 6,
-    height: 6,
+    width: 7,
+    height: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+    backgroundColor: '#940106',
   },
   brandSubtitle: {
     fontWeight: '800',
@@ -128,7 +128,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   headerTitle: {
-    fontWeight: '800',
+    fontWeight: '900',
     marginBottom: 4,
   },
   headerSubtitle: {

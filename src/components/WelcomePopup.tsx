@@ -50,9 +50,23 @@ export function WelcomePopup({
   const rentPressScale = useRef(new Animated.Value(1)).current;
   const leasePressScale = useRef(new Animated.Value(1)).current;
   const closePressScale = useRef(new Animated.Value(1)).current;
+  const isClosingRef = useRef(false);
+  const afterCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (afterCloseTimerRef.current) {
+        clearTimeout(afterCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (visible) {
+      isClosingRef.current = false;
+      rentPressScale.setValue(1);
+      leasePressScale.setValue(1);
+      closePressScale.setValue(1);
       // Reset values
       backdropAnim.setValue(0);
       popupScale.setValue(0.7);
@@ -181,7 +195,9 @@ export function WelcomePopup({
     sparklePulse3,
   ]);
 
-  const handleClose = () => {
+  const handleClose = (afterClose?: () => void) => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
     Animated.parallel([
       Animated.timing(backdropAnim, {
         toValue: 0,
@@ -200,26 +216,34 @@ export function WelcomePopup({
       }),
     ]).start(() => {
       onClose();
+      if (afterClose) {
+        if (afterCloseTimerRef.current) {
+          clearTimeout(afterCloseTimerRef.current);
+        }
+        afterCloseTimerRef.current = setTimeout(() => {
+          afterClose();
+        }, 50);
+      }
     });
   };
 
   const handlePressRent = () => {
+    if (isClosingRef.current) return;
     Animated.sequence([
       Animated.timing(rentPressScale, { toValue: 0.92, duration: 80, useNativeDriver: true }),
       Animated.timing(rentPressScale, { toValue: 1, duration: 100, useNativeDriver: true }),
     ]).start(() => {
-      handleClose();
-      onSelectRent();
+      handleClose(onSelectRent);
     });
   };
 
   const handlePressLease = () => {
+    if (isClosingRef.current) return;
     Animated.sequence([
       Animated.timing(leasePressScale, { toValue: 0.92, duration: 80, useNativeDriver: true }),
       Animated.timing(leasePressScale, { toValue: 1, duration: 100, useNativeDriver: true }),
     ]).start(() => {
-      handleClose();
-      onSelectLease();
+      handleClose(onSelectLease);
     });
   };
 
@@ -243,13 +267,13 @@ export function WelcomePopup({
       visible={visible}
       transparent
       animationType="none"
-      onRequestClose={handleClose}
+      onRequestClose={() => handleClose()}
       statusBarTranslucent>
       <Animated.View style={[styles.modalBackdrop, { opacity: backdropAnim }]}>
         {/* Soft semi-transparent backdrop (No solid black) - Clicking outside dismisses */}
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={handleClose}
+          onPress={() => handleClose()}
           accessibilityRole="button"
           accessibilityLabel="Dismiss popup overlay"
         />
@@ -449,7 +473,7 @@ export function WelcomePopup({
                   useNativeDriver: true,
                 }).start()
               }
-              onPress={handleClose}
+              onPress={() => handleClose()}
               hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
               accessibilityRole="button"
               accessibilityLabel="Close welcome popup">
@@ -458,31 +482,19 @@ export function WelcomePopup({
           </Animated.View>
 
           {/* =================================================================== */}
-          {/* 8. SINGLE LEASE ACTION CARD (matches updated mockup, no Rent card)  */}
+          {/* 8. INTERACTIVE LEASE CARD HOTSPOT (over artwork's centered card)   */}
           {/* =================================================================== */}
           <Animated.View
             style={[
-              styles.singleLeaseCardWrap,
+              styles.leaseHotspotWrap,
               { transform: [{ scale: leasePressScale }] },
             ]}>
             <Pressable
-              style={styles.singleLeaseCard}
+              style={styles.leaseHotspot}
               onPress={handlePressLease}
               accessibilityRole="button"
-              accessibilityLabel="Explore construction properties for lease">
-              <View style={styles.singleLeaseIconCircle}>
-                <AppText style={styles.singleLeaseIconEmoji}>🏢</AppText>
-              </View>
-              <View style={styles.singleLeaseTextCol}>
-                <AppText style={styles.singleLeaseTitle}>Lease</AppText>
-                <AppText style={styles.singleLeaseSubtitle} numberOfLines={2}>
-                  Explore construction properties for lease.
-                </AppText>
-              </View>
-              <View style={styles.singleLeaseArrowCircle}>
-                <AppText style={styles.singleLeaseArrowText}>→</AppText>
-              </View>
-            </Pressable>
+              accessibilityLabel="Explore construction properties for lease"
+            />
           </Animated.View>
         </Animated.View>
       </Animated.View>
@@ -702,12 +714,12 @@ const styles = StyleSheet.create({
   // Dynamic Name Placement
   dynamicNamePill: {
     position: 'absolute',
-    top: '50.3%',
-    height: '5.0%',
+    top: '49.5%',
+    height: '4.6%',
     alignSelf: 'center',
     minWidth: '46%',
     maxWidth: '70%',
-    backgroundColor: '#FBFBFB',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 14,
     borderRadius: 6,
     alignItems: 'center',
@@ -728,7 +740,7 @@ const styles = StyleSheet.create({
   // Close Button Interactive Zone
   closeBtnOverlayWrap: {
     position: 'absolute',
-    top: '39.5%',
+    top: '36.5%',
     right: '12%',
     width: 46,
     height: 46,
@@ -749,72 +761,19 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: 'transparent',
   },
-  // Single Lease Card matching the updated Welcome Back popup mockup
-  singleLeaseCardWrap: {
+  // Transparent interactive hotspot over the artwork's centered Lease card
+  leaseHotspotWrap: {
     position: 'absolute',
-    left: '16%',
-    right: '16%',
-    top: '61.5%',
-    height: '25.5%',
+    left: '32%',
+    right: '32%',
+    top: '59.5%',
+    height: '26%',
     borderRadius: 20,
     zIndex: 25,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#BFDBFE',
-    shadowColor: '#1D4ED8',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.16,
-    shadowRadius: 12,
-    elevation: 8,
-    overflow: 'hidden',
   },
-  singleLeaseCard: {
+  leaseHotspot: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 10,
-    backgroundColor: '#F8FBFF',
-  },
-  singleLeaseIconCircle: {
-    width: 40,
-    height: 40,
     borderRadius: 20,
-    backgroundColor: '#2563EB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  singleLeaseIconEmoji: {
-    fontSize: 18,
-    color: '#FFFFFF',
-  },
-  singleLeaseTextCol: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  singleLeaseTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginBottom: 2,
-  },
-  singleLeaseSubtitle: {
-    fontSize: 11,
-    color: '#475569',
-    lineHeight: 14,
-  },
-  singleLeaseArrowCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#2563EB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  singleLeaseArrowText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    backgroundColor: 'transparent',
   },
 });

@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  AppState,
   Modal,
   Pressable,
   ScrollView,
@@ -11,11 +10,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import {
-  endPropertyViewActivity,
-  heartbeatPropertyViewActivity,
-  startPropertyViewActivity,
-} from '../api/customerActivity';
+import { usePropertyViewTracking } from '../hooks/useCustomerActivity';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -85,8 +80,6 @@ export function BuyDetailScreen() {
       }
     }
   };
-  const propertyViewSessionRef = useRef<number | string | null>(null);
-
   const loadData = async () => {
     try {
       setLoading(true);
@@ -109,58 +102,11 @@ export function BuyDetailScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  useEffect(() => {
-    if (id == null) return;
-
-    let active = true;
-    let heartbeat: ReturnType<typeof setInterval> | null = null;
-
-    const startTracking = async () => {
-      try {
-        const sessionId = await startPropertyViewActivity({
-          propertyId: id,
-          propertyType: 'BUY',
-          source: 'PROPERTY_DETAILS',
-        });
-        if (!active) {
-          await endPropertyViewActivity(sessionId);
-          return;
-        }
-        propertyViewSessionRef.current = sessionId;
-      } catch {
-        // Activity tracking must not block property details.
-      }
-    };
-
-    void startTracking();
-    heartbeat = setInterval(() => {
-      const sessionId = propertyViewSessionRef.current;
-      if (AppState.currentState === 'active' && sessionId != null) {
-        void heartbeatPropertyViewActivity(sessionId).catch(() => {});
-      }
-    }, 30000);
-
-    const subscription = AppState.addEventListener('change', state => {
-      const sessionId = propertyViewSessionRef.current;
-      if (state !== 'active' && sessionId != null) {
-        void endPropertyViewActivity(sessionId).catch(() => {});
-        propertyViewSessionRef.current = null;
-      } else if (state === 'active' && propertyViewSessionRef.current == null) {
-        void startTracking();
-      }
-    });
-
-    return () => {
-      active = false;
-      subscription.remove();
-      if (heartbeat) clearInterval(heartbeat);
-      const sessionId = propertyViewSessionRef.current;
-      if (sessionId != null) {
-        void endPropertyViewActivity(sessionId).catch(() => {});
-        propertyViewSessionRef.current = null;
-      }
-    };
-  }, [id]);
+  usePropertyViewTracking({
+    propertyId: id,
+    propertyType: 'BUY',
+    source: 'PROPERTY_DETAILS',
+  });
 
   useEffect(() => {
     if (media.length === 0) return;
@@ -314,7 +260,14 @@ export function BuyDetailScreen() {
             <Button
               label="Schedule Site Visit"
               style={styles.flexBtn}
-              onPress={() => nav.navigate('SiteVisit')}
+              onPress={() =>
+                nav.navigate('SiteVisit', {
+                  propertyId: property.id,
+                  propertyTitle: property.title,
+                  location: [property.location, property.city].filter(Boolean).join(', '),
+                  propertyType: property.propertyType || 'BUY',
+                })
+              }
             />
           </View>
 

@@ -65,6 +65,12 @@ export function LocationProjectsScreen() {
     <Screen scroll={false} padded={false}>
       {/* Header bar / Filters */}
       <View style={styles.header}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandDot} />
+          <AppText variant="caption" color={colors.primary} style={styles.brandSubtitle}>
+            LANDMARK DEVELOPMENTS
+          </AppText>
+        </View>
         <AppText variant="h2" color={colors.primary}>
           Ongoing & Completed
         </AppText>
@@ -199,6 +205,23 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderBottomWidth: 1,
     borderBottomColor: colors.line,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radius.pill,
+    backgroundColor: '#940106',
+  },
+  brandSubtitle: {
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    fontSize: 10,
   },
   subTitle: { marginTop: spacing.xs, marginBottom: spacing.md },
   chipRow: { flexDirection: 'row', gap: spacing.sm },

@@ -298,9 +298,9 @@ export function MyVisitsScreen() {
   }
 
   return (
-    <Screen keyboardAware>
-      {/* Unified Curved Navy Header matching Tenancy Detail */}
-      <View style={[styles.header, { marginTop: -insets.top, paddingTop: Math.max(insets.top, 28) + 16 }]}>
+    <Screen scroll={false} padded={false} keyboardAware>
+      {/* Fixed Unified Curved Navy Header matching Tenancy Detail */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + spacing.xs, 16) }]}>
         <View style={styles.headerRow}>
           <Pressable
             onPress={() => nav.goBack()}
@@ -314,9 +314,12 @@ export function MyVisitsScreen() {
             </AppText>
           </Pressable>
           <View style={{ flex: 1 }}>
-            <AppText variant="caption" color="#CBD5E1" style={styles.eyebrow}>
-              CUSTOMER PORTAL
-            </AppText>
+            <View style={styles.brandRow}>
+              <View style={styles.brandDot} />
+              <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+                CUSTOMER PORTAL
+              </AppText>
+            </View>
             <AppText variant="h2" color="#FFFFFF" style={styles.headerTitle} numberOfLines={1}>
               My Site Visits &amp; Feedback
             </AppText>
@@ -328,6 +331,16 @@ export function MyVisitsScreen() {
       </View>
 
       {/* Tabs Switcher */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: insets.bottom + spacing.xl,
+        }}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled={true}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}>
       <View style={styles.tabBar}>
         <Pressable
           style={[styles.tabBtn, activeTab === 'VISITS' && styles.tabBtnActive]}
@@ -779,6 +792,7 @@ export function MyVisitsScreen() {
           </Pressable>
         </Modal>
       ) : null}
+      </ScrollView>
 
       {/* Star Rating & Comments Feedback Modal */}
       {feedbackModalTarget ? (
@@ -803,8 +817,6 @@ export function MyVisitsScreen() {
 const styles = StyleSheet.create({
   header: {
     backgroundColor: '#17365D',
-    marginHorizontal: -spacing.lg,
-    marginBottom: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingBottom: 16,
     borderBottomLeftRadius: 24,
@@ -825,14 +837,25 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radius.pill,
+    backgroundColor: '#940106',
+  },
   eyebrow: {
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
     fontSize: 10,
   },
   headerTitle: {
-    fontWeight: '800',
-    fontSize: 18,
+    fontWeight: '900',
   },
   headerSubtitle: {
     fontSize: 12,

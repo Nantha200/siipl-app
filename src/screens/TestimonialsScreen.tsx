@@ -187,10 +187,27 @@ export function TestimonialsScreen() {
     }
   };
 
+  const reviewStats = React.useMemo(() => {
+    const count = items.length;
+    if (count === 0) {
+      return { average: '0.0', count: 0, featuredCount: 0, fiveStarCount: 0 };
+    }
+    const total = items.reduce((sum, item) => sum + (Number(item.rating) || 5), 0);
+    const featuredCount = items.filter(item => item.featured).length;
+    const fiveStarCount = items.filter(item => (Number(item.rating) || 5) >= 5).length;
+    return {
+      average: (total / count).toFixed(1),
+      count,
+      featuredCount,
+      fiveStarCount,
+    };
+  }, [items]);
+
   const renderCard = ({ item }: { item: TestimonialItem }) => {
     const initial = (item.customerName || 'C').trim().charAt(0).toUpperCase();
     const isPost = item.reviewCategory === 'POST_ACQUISITION';
     const isPre = item.reviewCategory === 'PRE_ACQUISITION';
+    const ratingVal = item.rating || 5;
     return (
       <Card style={styles.card}>
         <View style={styles.cardHeader}>
@@ -212,21 +229,39 @@ export function TestimonialsScreen() {
                 </View>
               ) : null}
             </View>
-            <AppText variant="caption" color="#64748B" numberOfLines={1}>
-              {[item.customerRole, item.location].filter(Boolean).join(' · ') || 'Verified Customer'}
-            </AppText>
+            <View style={styles.subMetaRow}>
+              <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                {item.customerRole || 'Verified Customer'}
+              </AppText>
+              {item.location ? (
+                <View style={styles.locationMeta}>
+                  <AppText variant="caption" color="#CBD5E1">•</AppText>
+                  <Icon name="mapPin" size={11} color="#64748B" />
+                  <AppText variant="caption" color="#64748B" numberOfLines={1}>
+                    {item.location}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
           </View>
         </View>
 
+        <View style={styles.cardDivider} />
+
         <View style={styles.ratingRow}>
-          <View style={styles.starsRow}>
-            {[1, 2, 3, 4, 5].map(idx => (
-              <AppText
-                key={idx}
-                style={{ fontSize: 16, color: idx <= (item.rating || 5) ? '#EAB308' : '#CBD5E1' }}>
-                ★
-              </AppText>
-            ))}
+          <View style={styles.starsPill}>
+            <View style={styles.starsRow}>
+              {[1, 2, 3, 4, 5].map(idx => (
+                <AppText
+                  key={idx}
+                  style={{ fontSize: 14, color: idx <= ratingVal ? '#F59E0B' : '#CBD5E1' }}>
+                  ★
+                </AppText>
+              ))}
+            </View>
+            <AppText variant="caption" color="#92400E" style={styles.ratingScoreSmall}>
+              {ratingVal}.0
+            </AppText>
           </View>
           {(isPre || isPost) ? (
             <View style={[styles.catBadge, isPost ? styles.catBadgePost : styles.catBadgePre]}>
@@ -240,14 +275,24 @@ export function TestimonialsScreen() {
           ) : null}
         </View>
 
-        <AppText variant="body" color="#334155" style={styles.messageText}>
-          “{item.message}”
-        </AppText>
+        <View style={styles.quoteBox}>
+          <AppText variant="body" color="#334155" style={styles.messageText}>
+            “{item.message}”
+          </AppText>
+        </View>
 
         {item.projectName ? (
-          <AppText variant="caption" color="#64748B" style={styles.projectText}>
-            Project: <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>{item.projectName}</AppText>
-          </AppText>
+          <View style={styles.projectRow}>
+            <View style={styles.projectIconWrap}>
+              <Icon name="building" size={13} color="#17365D" />
+            </View>
+            <AppText variant="caption" color="#64748B" style={styles.projectText} numberOfLines={1}>
+              Project:{' '}
+              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
+                {item.projectName}
+              </AppText>
+            </AppText>
+          </View>
         ) : null}
 
         {item.imageUrl ? (
@@ -266,7 +311,7 @@ export function TestimonialsScreen() {
   return (
     <View style={styles.screen}>
       {/* Navy Header */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 4, 16) }]}>
         <View style={styles.headerTopRow}>
           <Pressable
             onPress={() => nav.goBack()}
@@ -287,12 +332,19 @@ export function TestimonialsScreen() {
             style={styles.writeBtn}
             accessibilityRole="button"
             accessibilityLabel="Write a Review">
+            <Icon name="plus" size={13} color="#17365D" />
             <AppText variant="caption" color="#17365D" style={styles.writeBtnText}>
-              + Write
+              Write Review
             </AppText>
           </Pressable>
         </View>
-        <View style={{ marginTop: 10 }}>
+        <View style={{ marginTop: 12 }}>
+          <View style={styles.eyebrowRow}>
+            <View style={styles.eyebrowDot} />
+            <AppText variant="caption" color="#F5C2C4" style={styles.eyebrowText}>
+              VERIFIED CLIENT STORIES
+            </AppText>
+          </View>
           <AppText
             variant="h2"
             color="#FFFFFF"
@@ -302,7 +354,7 @@ export function TestimonialsScreen() {
             Reviews &amp; Testimonials
           </AppText>
           <AppText variant="caption" color="#CBD5E1" numberOfLines={1}>
-            Real feedback from our customers
+            Real feedback from our homeowners, tenants &amp; buyers
           </AppText>
         </View>
 
@@ -349,6 +401,27 @@ export function TestimonialsScreen() {
           data={items}
           keyExtractor={item => String(item.id)}
           renderItem={renderCard}
+          ListHeaderComponent={
+            items.length > 0 ? (
+              <View style={styles.listHeaderWrap}>
+
+
+                <View style={styles.sectionHeaderRow}>
+                  <View style={styles.sectionTitleGroup}>
+                    <View style={styles.sectionAccentBar} />
+                    <AppText variant="subheading" color="#0F172A" style={styles.sectionTitleText}>
+                      Customer Reviews
+                    </AppText>
+                  </View>
+                  <View style={styles.sectionCountPill}>
+                    <AppText variant="caption" color="#17365D" style={{ fontWeight: '800', fontSize: 11 }}>
+                      {reviewStats.count}
+                    </AppText>
+                  </View>
+                </View>
+              </View>
+            ) : undefined
+          }
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: Math.max(insets.bottom, 20) + 16 },
@@ -405,13 +478,31 @@ export function TestimonialsScreen() {
         <KeyboardAvoidingView
           style={styles.modalBackdrop}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={[styles.modalCard, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={styles.modalCard}>
+            <View style={styles.sheetHandleWrap}>
+              <View style={styles.sheetHandle} />
+            </View>
             <View style={styles.modalHeader}>
-              <AppText variant="h3" color="#0F172A">
-                Write a Review
-              </AppText>
-              <Pressable onPress={() => setModalOpen(false)} hitSlop={8}>
-                <Icon name="x" size={20} color="#64748B" />
+              <View style={styles.modalHeaderLeft}>
+                <View style={styles.modalTitleBadge}>
+                  <Icon name="star" size={16} color="#17365D" />
+                </View>
+                <View>
+                  <AppText variant="h3" color="#0F172A">
+                    Write a Review
+                  </AppText>
+                  <AppText variant="caption" color="#64748B" style={{ fontSize: 11.5 }}>
+                    Share your experience with InfoNest
+                  </AppText>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => setModalOpen(false)}
+                hitSlop={8}
+                style={styles.modalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close review modal">
+                <Icon name="x" size={18} color="#475569" />
               </Pressable>
             </View>
 
@@ -420,13 +511,42 @@ export function TestimonialsScreen() {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={[
                 styles.modalBody,
-                { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 32 : 24 },
+                { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 24 : 20 },
               ]}>
               {formError ? (
-                <AppText variant="caption" color="#DC2626" style={{ fontWeight: '600' }}>
-                  {formError}
-                </AppText>
+                <View style={styles.formErrorBanner}>
+                  <Icon name="alert" size={16} color="#DC2626" />
+                  <AppText variant="caption" color="#DC2626" style={{ fontWeight: '600', flex: 1 }}>
+                    {formError}
+                  </AppText>
+                </View>
               ) : null}
+
+              <View style={styles.ratingCard}>
+                <View style={styles.ratingHeaderRow}>
+                  <AppText variant="caption" color="#334155" style={styles.label}>
+                    Overall Rating
+                  </AppText>
+                  <View style={styles.ratingLabelPill}>
+                    <AppText variant="caption" color="#B45309" style={{ fontWeight: '700', fontSize: 11 }}>
+                      {RATING_LABELS[rating]} ({rating}/5)
+                    </AppText>
+                  </View>
+                </View>
+                <View style={styles.ratingStarsRow}>
+                  {[1, 2, 3, 4, 5].map(s => (
+                    <Pressable
+                      key={s}
+                      onPress={() => setRating(s)}
+                      hitSlop={6}
+                      style={[styles.starBtn, s <= rating && styles.starBtnActive]}>
+                      <AppText style={{ fontSize: 28, color: s <= rating ? '#F59E0B' : '#CBD5E1' }}>
+                        ★
+                      </AppText>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
 
               <View style={styles.fieldGroup}>
                 <AppText variant="caption" color="#334155" style={styles.label}>
@@ -434,7 +554,7 @@ export function TestimonialsScreen() {
                 </AppText>
                 <TextInput
                   style={styles.input}
-                  placeholder="Enter your name"
+                  placeholder="Enter your full name"
                   placeholderTextColor="#94A3B8"
                   value={customerName}
                   onChangeText={setCustomerName}
@@ -470,7 +590,7 @@ export function TestimonialsScreen() {
                 <AppText variant="caption" color="#334155" style={styles.label}>
                   Category
                 </AppText>
-                <View style={styles.chipWrap}>
+                <View style={styles.segmentedControl}>
                   {([
                     { key: 'PRE_ACQUISITION', label: 'Pre-Acquisition' },
                     { key: 'POST_ACQUISITION', label: 'Post-Acquisition' },
@@ -480,10 +600,10 @@ export function TestimonialsScreen() {
                       <Pressable
                         key={opt.key}
                         onPress={() => setReviewCategory(opt.key)}
-                        style={[styles.choiceChip, selected && styles.choiceChipSelected]}>
+                        style={[styles.segmentBtn, selected && styles.segmentBtnSelected]}>
                         <AppText
                           variant="caption"
-                          color={selected ? '#FFFFFF' : '#334155'}
+                          color={selected ? '#FFFFFF' : '#475569'}
                           style={{ fontWeight: '700' }}>
                           {opt.label}
                         </AppText>
@@ -494,7 +614,7 @@ export function TestimonialsScreen() {
               </View>
 
               <View style={styles.twoCol}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 6 }}>
                   <AppText variant="caption" color="#334155" style={styles.label}>
                     Location
                   </AppText>
@@ -507,7 +627,7 @@ export function TestimonialsScreen() {
                     maxLength={120}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 6 }}>
                   <AppText variant="caption" color="#334155" style={styles.label}>
                     Project Name
                   </AppText>
@@ -523,22 +643,7 @@ export function TestimonialsScreen() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="caption" color="#334155" style={styles.label}>
-                  Rating ({RATING_LABELS[rating]})
-                </AppText>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {[1, 2, 3, 4, 5].map(s => (
-                    <Pressable key={s} onPress={() => setRating(s)} hitSlop={6}>
-                      <AppText style={{ fontSize: 30, color: s <= rating ? '#EAB308' : '#CBD5E1' }}>
-                        ★
-                      </AppText>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                   <AppText variant="caption" color="#334155" style={styles.label}>
                     Review Message *
                   </AppText>
@@ -548,7 +653,7 @@ export function TestimonialsScreen() {
                 </View>
                 <TextInput
                   style={[styles.input, styles.textArea]}
-                  placeholder="Share your experience..."
+                  placeholder="Share your experience with our team or property..."
                   placeholderTextColor="#94A3B8"
                   value={message}
                   onChangeText={setMessage}
@@ -587,34 +692,36 @@ export function TestimonialsScreen() {
                     style={styles.photoUploadBox}
                     accessibilityRole="button"
                     accessibilityLabel="Upload an Image">
-                    <Icon name="image" size={22} color="#64748B" />
+                    <View style={styles.photoUploadIconCircle}>
+                      <Icon name="image" size={20} color="#17365D" />
+                    </View>
                     <AppText variant="caption" color="#17365D" style={{ fontWeight: '700' }}>
-                      Upload an Image
+                      Tap to Upload an Image
                     </AppText>
                     <AppText variant="caption" color="#94A3B8" style={{ fontSize: 11 }}>
-                      JPG, PNG — max 10MB
+                      JPG or PNG • max 10MB
                     </AppText>
                   </Pressable>
                 )}
               </View>
-
-              <View style={styles.modalActions}>
-                <Button
-                  label="Cancel"
-                  variant="outline"
-                  fullWidth={false}
-                  style={{ flex: 1 }}
-                  onPress={() => setModalOpen(false)}
-                />
-                <Button
-                  label={submitting ? 'Submitting...' : 'Submit Review'}
-                  fullWidth={false}
-                  style={{ flex: 1 }}
-                  disabled={submitting}
-                  onPress={handleSubmit}
-                />
-              </View>
             </ScrollView>
+
+            <View style={[styles.modalFooter, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+              <Button
+                label="Cancel"
+                variant="outline"
+                fullWidth={false}
+                style={{ flex: 1 }}
+                onPress={() => setModalOpen(false)}
+              />
+              <Button
+                label={submitting ? 'Submitting...' : 'Submit Review'}
+                fullWidth={false}
+                style={{ flex: 1.4 }}
+                disabled={submitting}
+                onPress={handleSubmit}
+              />
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -627,9 +734,9 @@ const styles = StyleSheet.create({
   header: {
     backgroundColor: '#17365D',
     paddingHorizontal: 16,
-    paddingBottom: 14,
-    borderBottomLeftRadius: 20,
-    borderBottomRightRadius: 20,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
   headerTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   backBtn: {
@@ -641,10 +748,30 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
-  headerTitle: { fontSize: 18, fontWeight: '800' },
+  eyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 3,
+  },
+  eyebrowDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#940106',
+  },
+  eyebrowText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+  },
+  headerTitle: { fontWeight: '900', marginBottom: 2 },
   writeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: 999,
   },
@@ -659,38 +786,178 @@ const styles = StyleSheet.create({
   filterChipActive: { backgroundColor: '#FFFFFF' },
   filterChipText: { fontWeight: '700', fontSize: 12 },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  listContent: { padding: 16, gap: 12 },
-  card: { padding: 16, borderRadius: 16, gap: 10 },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avatar: {
-    width: 40,
-    height: 40,
+  listContent: { padding: 16, gap: 14 },
+  listHeaderWrap: { gap: 16, marginBottom: 2 },
+  summaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
     borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    gap: 16,
+  },
+  summaryLeft: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 100,
+    gap: 3,
+  },
+  summaryScore: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: '#17365D',
+    lineHeight: 34,
+  },
+  summaryStars: {
+    flexDirection: 'row',
+    gap: 2,
+  },
+  summaryDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+    backgroundColor: '#E2E8F0',
+  },
+  summaryRight: {
+    flex: 1,
+    gap: 6,
+  },
+  summaryStatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  summaryStatDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  summaryStatText: {
+    fontWeight: '700',
+    fontSize: 12.5,
+  },
+  summaryCtaPill: {
+    alignSelf: 'flex-start',
+    marginTop: 2,
     backgroundColor: '#EEF4FA',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  sectionTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sectionAccentBar: {
+    width: 4,
+    height: 18,
+    borderRadius: 2,
+    backgroundColor: '#940106',
+  },
+  sectionTitleText: {
+    fontWeight: '800',
+    fontSize: 16,
+  },
+  sectionCountPill: {
+    backgroundColor: '#EEF4FA',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  card: {
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    gap: 12,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#EEF4FA',
+    borderWidth: 1,
+    borderColor: '#DCE5F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { fontWeight: '800', fontSize: 16 },
-  headerMeta: { flex: 1 },
+  avatarText: { fontWeight: '800', fontSize: 17 },
+  headerMeta: { flex: 1, gap: 2 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   customerName: { fontSize: 15, fontWeight: '800', flexShrink: 1 },
+  subMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  locationMeta: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
   featuredBadge: {
     backgroundColor: '#FEF3C7',
-    paddingHorizontal: 7,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
   },
   featuredText: { fontSize: 10, fontWeight: '800' },
+  cardDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+  },
   ratingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  starsPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
   starsRow: { flexDirection: 'row', gap: 2 },
-  catBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  ratingScoreSmall: { fontSize: 11, fontWeight: '800' },
+  catBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   catBadgePost: { backgroundColor: '#DCFCE7' },
-  catBadgePre: { backgroundColor: '#DBEAFE' },
-  catBadgeText: { fontSize: 10.5, fontWeight: '700' },
+  catBadgePre: { backgroundColor: '#EFF6FF' },
+  catBadgeText: { fontSize: 11, fontWeight: '700' },
+  quoteBox: {
+    backgroundColor: '#F8FAFC',
+    borderLeftWidth: 3,
+    borderLeftColor: '#17365D',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
   messageText: { fontSize: 14, lineHeight: 20 },
-  projectText: { fontSize: 12 },
-  mediaWrap: { borderRadius: 10, overflow: 'hidden', marginTop: 4 },
-  mediaImage: { width: '100%', height: 180, backgroundColor: '#E2E8F0' },
+  projectRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  projectIconWrap: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#EEF4FA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  projectText: { fontSize: 12, flex: 1 },
+  mediaWrap: {
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  mediaImage: { width: '100%', height: 180, backgroundColor: '#F1F5F9' },
   emptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, paddingHorizontal: 24 },
   lightboxBackdrop: {
     flex: 1,
@@ -707,55 +974,167 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    maxHeight: '90%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '92%',
+    overflow: 'hidden',
+  },
+  sheetHandleWrap: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 2,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#CBD5E1',
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
-  modalBody: { padding: 18, gap: 12 },
+  modalHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  modalTitleBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#EEF4FA',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBody: { padding: 18, gap: 14 },
+  formErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  ratingCard: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  ratingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  ratingLabelPill: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  ratingStarsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+  },
+  starBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.6)',
+  },
+  starBtnActive: {
+    backgroundColor: '#FFFFFF',
+  },
   fieldGroup: { gap: 6 },
   label: { fontWeight: '700' },
   input: {
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     color: '#0F172A',
     fontSize: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F8FAFC',
   },
-  textArea: { minHeight: 90 },
+  textArea: { minHeight: 88 },
   twoCol: { flexDirection: 'row', gap: 10 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   choiceChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
   choiceChipSelected: { backgroundColor: '#17365D', borderColor: '#17365D' },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  segmentedControl: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBtnSelected: {
+    backgroundColor: '#17365D',
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
   photoUploadBox: {
     borderWidth: 1.5,
     borderStyle: 'dashed',
     borderColor: '#CBD5E1',
-    borderRadius: 12,
+    borderRadius: 14,
     backgroundColor: '#F8FAFC',
     paddingVertical: 16,
     paddingHorizontal: 14,
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
+  },
+  photoUploadIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#EEF4FA',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   photoPreviewBox: {
     borderWidth: 1,

@@ -407,13 +407,16 @@ export function UnifiedPropertiesScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: '#F5F7FB' }}>
-      <View style={[styles.appHeaderBanner, { paddingTop: Math.max(insets.top + 8, 22) }]}>
+      <View style={[styles.appHeaderBanner, { paddingTop: Math.max(insets.top + 4, 16) }]}>
         <View style={styles.topHeader}>
           <View style={styles.titleRow}>
             <View>
-              <AppText variant="caption" color={colors.muted} style={styles.headerEyebrow}>
-                PORTFOLIO
-              </AppText>
+              <View style={styles.brandRow}>
+                <View style={styles.brandDot} />
+                <AppText variant="caption" color={colors.muted} style={styles.headerEyebrow}>
+                  PORTFOLIO
+                </AppText>
+              </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <AppText
                   variant="h2"
@@ -1482,6 +1485,18 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#940106',
   },
   headerEyebrow: {
     fontSize: 10,

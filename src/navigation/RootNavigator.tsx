@@ -117,7 +117,7 @@ export function RootNavigator() {
           options={({ route }) => {
             const isNavyHeader = name === 'Enquiry' || name === 'MyVisits' || name === 'RentDetail';
             return {
-              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits',
+              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits' && name !== 'RentalSubmit',
               title: SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title,
               ...(isNavyHeader
                 ? {

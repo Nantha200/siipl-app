@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RouteProp } from '@react-navigation/native';
@@ -14,6 +14,12 @@ import { telUrl } from '../utils/links';
 import { FieldErrors, validateSiteVisit } from '../utils/validation';
 
 import { sessionStore } from '../api/auth';
+import {
+  type ActivitySessionId,
+  heartbeatVisitModal,
+  recordVisitModalEvent,
+  startVisitModal,
+} from '../api/customerActivity';
 import { createPropertyVisit } from '../api/propertyVisits';
 import { pmsVisitNotificationBus } from '../utils/pmsVisitNotificationBus';
 import { propertyOccupancyStore } from '../utils/propertyOccupancyStore';
@@ -60,6 +66,62 @@ export function SiteVisitScreen() {
   const [selectedProperty, setSelectedProperty] = useState<RentProperty | null>(null);
   const activePropertyId = initialParams?.propertyId ?? selectedProperty?.id;
   const isOccupied = activePropertyId ? propertyOccupancyStore.isPropertyOccupied(activePropertyId) : false;
+  const visitModalSessionRef = useRef<ActivitySessionId | null>(null);
+  const visitSubmittedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+    const startTracking = async () => {
+      try {
+        const sessionId = await startVisitModal({
+          propertyId: initialParams?.propertyId,
+          propertyTitle: initialParams?.propertyTitle,
+          propertyType: initialParams?.propertyType || initialParams?.listingType,
+          location: initialParams?.location,
+          selectedVisitDate: todayStr,
+          selectedTimeSlot: TIME_SLOTS[0].value,
+          modalType: 'BOOK_FREE_SITE_VISIT',
+          source: 'SITE_VISIT_SCREEN',
+        });
+        if (!active || sessionId == null) return;
+        visitModalSessionRef.current = sessionId;
+        await recordVisitModalEvent(sessionId, {
+          eventType: 'MODAL_OPENED',
+          eventDetails: {
+            propertyId: initialParams?.propertyId,
+            propertyTitle: initialParams?.propertyTitle,
+            location: initialParams?.location,
+          },
+        });
+      } catch {
+        // Activity tracking must not block site visit booking.
+      }
+    };
+
+    void startTracking();
+    heartbeat = setInterval(() => {
+      const sessionId = visitModalSessionRef.current;
+      if (AppState.currentState === 'active' && sessionId != null) {
+        void heartbeatVisitModal(sessionId).catch(() => {});
+      }
+    }, 30000);
+
+    return () => {
+      active = false;
+      if (heartbeat) clearInterval(heartbeat);
+      const sessionId = visitModalSessionRef.current;
+      if (sessionId != null && !visitSubmittedRef.current) {
+        void recordVisitModalEvent(sessionId, {
+          eventType: 'MODAL_CLOSED',
+          eventDetails: { propertyId: initialParams?.propertyId },
+        }).catch(() => {});
+      }
+      visitModalSessionRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   React.useEffect(() => {
     if (initialParams?.propertyId) {
@@ -106,6 +168,19 @@ export function SiteVisitScreen() {
           visitNotes: form.notes ? form.notes.trim() : `Visit requested by ${form.name || 'Customer'} (${form.phone || 'N/A'})`,
         });
         setCreatedPropertyBooking(true);
+        visitSubmittedRef.current = true;
+        if (visitModalSessionRef.current != null) {
+          void recordVisitModalEvent(visitModalSessionRef.current, {
+            eventType: 'VISIT_BOOKING_SUBMITTED',
+            eventDetails: {
+              propertyId: numericPropertyId,
+              propertyType: propType,
+              bookingId: booking?.id ?? (booking as any)?.bookingId,
+              selectedVisitDate: form.visitDate,
+              selectedTimeSlot: form.preferredTime,
+            },
+          });
+        }
         pmsVisitNotificationBus.notifyVisitBookingCreated(booking);
         return booking;
       }
@@ -113,7 +188,20 @@ export function SiteVisitScreen() {
 
     // Default / guest or general-location enquiry fallback
     setCreatedPropertyBooking(false);
-    return await createEnquiry(payload);
+    const enquiryResult = await createEnquiry(payload);
+    visitSubmittedRef.current = true;
+    if (visitModalSessionRef.current != null) {
+      void recordVisitModalEvent(visitModalSessionRef.current, {
+        eventType: 'VISIT_ENQUIRY_SUBMITTED',
+        eventDetails: {
+          propertyId: activePropertyId,
+          location: form.location,
+          selectedVisitDate: form.visitDate,
+          selectedTimeSlot: form.preferredTime,
+        },
+      });
+    }
+    return enquiryResult;
   });
 
   const validate = () => {
@@ -156,70 +244,131 @@ export function SiteVisitScreen() {
 
   if (status === 'success') {
     return (
-      <Screen>
+      <Screen contentContainerStyle={styles.successScreenContent}>
         <Card style={styles.successCard}>
-          <View style={styles.iconCircleSuccess}>
-            <Icon name="check" size={32} color={colors.success} />
+          <View style={styles.successTopAccent} />
+
+          <View style={styles.iconHaloSuccess}>
+            <View style={styles.iconCircleSuccess}>
+              <Icon name="check" size={30} color="#16A34A" />
+            </View>
           </View>
-          <AppText variant="h2" color={colors.primary} align="center">
-            Submitted Successfully!
+
+          <View style={styles.successStatusPill}>
+            <View style={styles.successStatusDot} />
+            <AppText variant="caption" color="#15803D" style={styles.successStatusText}>
+              {createdPropertyBooking ? 'BOOKING REQUESTED' : 'ENQUIRY RECEIVED'}
+            </AppText>
+          </View>
+
+          <AppText variant="h2" color={colors.primary} align="center" style={styles.successTitle}>
+            Site Visit Submitted!
           </AppText>
-          <AppText variant="label" color="#940106" align="center" style={{ marginTop: 4, fontWeight: '700' }}>
-            Site Visit Request Submitted Successfully!
-          </AppText>
+
           <AppText color={colors.body} align="center" style={styles.successSub}>
             {createdPropertyBooking
-              ? <>Your visit booking request for <AppText variant="label" color={colors.ink}>{form.location || 'the property'}</AppText> has been submitted. The coordinator will confirm the final appointment timing.</>
-              : <>Your site visit enquiry for <AppText variant="label" color={colors.ink}>{form.location || 'the project'}</AppText> has been sent to our team. This is an enquiry only, not a tracked property booking. To track a rental or lease visit, sign in and request it from that property&apos;s page.</>}
+              ? 'Your visit request has been sent to our field team. The coordinator will confirm your final appointment timing.'
+              : 'Your site visit enquiry has been sent to our team. To track a rental or lease visit directly, sign in and request from that property\u2019s page.'}
           </AppText>
 
-          {createdPropertyBooking ? (
-            <View style={styles.summaryPill}>
-              <AppText variant="caption" color={colors.muted}>
-                Preferred Date: {form.visitDate} • {form.preferredTime}
-              </AppText>
+          <View style={styles.summaryBox}>
+            <View style={styles.summaryRow}>
+              <View style={styles.summaryIconWrap}>
+                <Icon name="mapPin" size={15} color={colors.primary} />
+              </View>
+              <View style={styles.summaryTextWrap}>
+                <AppText variant="caption" color={colors.muted} style={styles.summaryLabel}>
+                  Location / Property
+                </AppText>
+                <AppText variant="label" color={colors.ink} numberOfLines={2}>
+                  {form.location || 'Selected Property'}
+                </AppText>
+              </View>
             </View>
-          ) : null}
 
-          <Button
-            label="Schedule Another Visit"
-            variant="secondary"
-            onPress={() => {
-              reset();
-              setCreatedPropertyBooking(false);
-              setForm({
-                name: currentUser?.name || '',
-                phone: currentUser?.phone || '',
-                location: initialParams?.location || initialParams?.propertyTitle || '',
-                visitDate: todayStr,
-                preferredTime: TIME_SLOTS[0].value,
-                notes: '',
-              });
-            }}
-          />
+            <View style={styles.summaryDivider} />
+
+            <View style={styles.summaryMetaRow}>
+              <View style={[styles.summaryRow, { flex: 1 }]}>
+                <View style={styles.summaryIconWrap}>
+                  <Icon name="calendar" size={15} color={colors.primary} />
+                </View>
+                <View style={styles.summaryTextWrap}>
+                  <AppText variant="caption" color={colors.muted} style={styles.summaryLabel}>
+                    Preferred Date
+                  </AppText>
+                  <AppText variant="label" color={colors.ink}>
+                    {form.visitDate}
+                  </AppText>
+                </View>
+              </View>
+
+              <View style={[styles.summaryRow, { flex: 1 }]}>
+                <View style={styles.summaryIconWrap}>
+                  <Icon name="clock" size={15} color={colors.primary} />
+                </View>
+                <View style={styles.summaryTextWrap}>
+                  <AppText variant="caption" color={colors.muted} style={styles.summaryLabel}>
+                    Time Slot
+                  </AppText>
+                  <AppText variant="label" color={colors.ink}>
+                    {form.preferredTime}
+                  </AppText>
+                </View>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.successActions}>
+            <Button
+              label="Done"
+              variant="primary"
+              onPress={() => {
+                if (nav.canGoBack()) {
+                  nav.goBack();
+                } else {
+                  reset();
+                  setCreatedPropertyBooking(false);
+                }
+              }}
+            />
+            <Button
+              label="Schedule Another Visit"
+              variant="outline"
+              onPress={() => {
+                reset();
+                setCreatedPropertyBooking(false);
+                setForm({
+                  name: currentUser?.name || '',
+                  phone: currentUser?.phone ? currentUser.phone.replace(/\D/g, '').slice(-10) : '',
+                  location: initialParams?.location || initialParams?.propertyTitle || '',
+                  visitDate: todayStr,
+                  preferredTime: TIME_SLOTS[0].value,
+                  notes: '',
+                });
+              }}
+            />
+          </View>
         </Card>
       </Screen>
     );
   }
 
   return (
-    <Screen keyboardAware>
-      {/* Edge-to-edge Navy Header matching List Your Property */}
+    <Screen scroll={false} padded={false} keyboardAware>
+      {/* Fixed Edge-to-edge Navy Header matching List Your Property */}
       <View
         style={[
           styles.header,
           {
             backgroundColor: '#17365D',
-            marginHorizontal: -16,
-            marginTop: -16,
             borderTopLeftRadius: 0,
             borderTopRightRadius: 0,
             borderBottomLeftRadius: 24,
             borderBottomRightRadius: 24,
-            paddingTop: Math.max(insets.top + 8, 36),
+            paddingTop: Math.max(insets.top + 4, 16),
             paddingHorizontal: 20,
             paddingBottom: 22,
-            marginBottom: 18,
           },
         ]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
@@ -241,8 +390,8 @@ export function SiteVisitScreen() {
             </AppText>
           </Pressable>
           <View style={[styles.brandRow, { marginBottom: 0 }]}>
-            <View style={[styles.brandDot, { backgroundColor: '#940106' }]} />
-            <AppText variant="caption" color="#CBD5E1" style={styles.brandSubtitle}>
+            <View style={styles.brandDot} />
+            <AppText variant="caption" color="#F5C2C4" style={styles.brandSubtitle}>
               WALKTHROUGH & INSPECTION
             </AppText>
           </View>
@@ -256,6 +405,16 @@ export function SiteVisitScreen() {
       </View>
 
       {/* Property Context Banner (if navigated from property) */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: insets.bottom + spacing.xl,
+        }}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled={true}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        showsVerticalScrollIndicator={false}>
       {initialParams?.propertyTitle || initialParams?.propertyId ? (
         <View style={styles.contextCard}>
           <View style={styles.contextIconCircle}>
@@ -364,6 +523,19 @@ export function SiteVisitScreen() {
                       const filledLocation = [titleText, locText].filter(Boolean).join(' - ');
                       setForm(f => ({ ...f, location: filledLocation }));
                       if (errors.location) setErrors(e => ({ ...e, location: undefined }));
+                      if (visitModalSessionRef.current != null) {
+                        void recordVisitModalEvent(visitModalSessionRef.current, {
+                          eventType: 'PROPERTY_SELECTED',
+                          fieldName: 'propertyId',
+                          newValue: String(prop.id),
+                          eventDetails: {
+                            propertyId: prop.id,
+                            propertyTitle: titleText,
+                            propertyType: typeTag,
+                            location: filledLocation,
+                          },
+                        });
+                      }
                     }}>
                     <AppText
                       variant="caption"
@@ -400,6 +572,13 @@ export function SiteVisitScreen() {
           onChangeText={t => {
             setForm(f => ({ ...f, visitDate: t }));
             if (errors.visitDate) setErrors(e => ({ ...e, visitDate: undefined }));
+            if (visitModalSessionRef.current != null && t) {
+              void recordVisitModalEvent(visitModalSessionRef.current, {
+                eventType: 'VISIT_DATE_SELECTED',
+                fieldName: 'selectedVisitDate',
+                newValue: t,
+              });
+            }
           }}
           error={errors.visitDate}
         />
@@ -413,6 +592,13 @@ export function SiteVisitScreen() {
           onChangeText={t => {
             setForm(f => ({ ...f, preferredTime: t }));
             if (errors.preferredTime) setErrors(e => ({ ...e, preferredTime: undefined }));
+            if (visitModalSessionRef.current != null && t) {
+              void recordVisitModalEvent(visitModalSessionRef.current, {
+                eventType: 'TIME_SLOT_SELECTED',
+                fieldName: 'selectedTimeSlot',
+                newValue: t,
+              });
+            }
           }}
           error={errors.preferredTime}
         />
@@ -428,7 +614,16 @@ export function SiteVisitScreen() {
               <Pressable
                 key={slot.value}
                 style={[styles.slotChip, active && styles.slotChipActive]}
-                onPress={() => setForm(f => ({ ...f, preferredTime: slot.value }))}>
+                onPress={() => {
+                  setForm(f => ({ ...f, preferredTime: slot.value }));
+                  if (visitModalSessionRef.current != null) {
+                    void recordVisitModalEvent(visitModalSessionRef.current, {
+                      eventType: 'TIME_SLOT_SELECTED',
+                      fieldName: 'selectedTimeSlot',
+                      newValue: slot.value,
+                    });
+                  }
+                }}>
                 <AppText variant="caption" color={active ? colors.white : colors.body} style={styles.slotChipText}>
                   {slot.value}
                 </AppText>
@@ -487,15 +682,13 @@ export function SiteVisitScreen() {
           </Pressable>
         </View>
       </Card>
+      </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    marginBottom: spacing.lg,
-    paddingTop: spacing.xs,
-  },
+  header: {},
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -503,10 +696,10 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   brandDot: {
-    width: 6,
-    height: 6,
+    width: 7,
+    height: 7,
     borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+    backgroundColor: '#940106',
   },
   brandSubtitle: {
     fontWeight: '800',
@@ -514,6 +707,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   headerTitle: {
+    fontWeight: '900',
     marginBottom: 4,
   },
   headerSubtitle: {
@@ -670,31 +864,121 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
   },
+  successScreenContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: spacing.xl,
+  },
   successCard: {
     padding: spacing.xl,
+    paddingTop: spacing.xl + 4,
     alignItems: 'center',
-    marginTop: spacing.xl,
+    borderRadius: radius.xxl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    ...shadow.modal,
   },
-  iconCircleSuccess: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.successBg,
+  successTopAccent: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 5,
+    backgroundColor: '#16A34A',
+  },
+  iconHaloSuccess: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    backgroundColor: '#F0FDF4',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: spacing.md,
   },
-  successSub: {
-    marginTop: spacing.sm,
-    marginBottom: spacing.lg,
-    lineHeight: 22,
+  iconCircleSuccess: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  summaryPill: {
-    backgroundColor: colors.softBg,
+  successStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    paddingVertical: 4,
     borderRadius: radius.pill,
+    marginBottom: spacing.sm,
+  },
+  successStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#16A34A',
+  },
+  successStatusText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  successTitle: {
+    marginBottom: spacing.xs,
+  },
+  successSub: {
+    marginBottom: spacing.lg,
+    lineHeight: 20,
+    fontSize: 13.5,
+  },
+  summaryBox: {
+    alignSelf: 'stretch',
+    backgroundColor: colors.pageBg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.md,
     marginBottom: spacing.xl,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  summaryIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  summaryTextWrap: {
+    flex: 1,
+  },
+  summaryLabel: {
+    fontSize: 11,
+    marginBottom: 1,
+  },
+  summaryDivider: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginVertical: spacing.md,
+  },
+  summaryMetaRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  successActions: {
+    alignSelf: 'stretch',
+    gap: spacing.sm,
   },
   propertyPickerSection: {
     marginBottom: spacing.md,

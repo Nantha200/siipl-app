@@ -21,13 +21,11 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sessionStore } from '../api/auth';
 import {
-  endPropertyViewActivity,
-  heartbeatPropertyViewActivity,
   heartbeatVisitModal,
   recordVisitModalEvent,
-  startPropertyViewActivity,
   startVisitModal,
 } from '../api/customerActivity';
+import { usePropertyViewTracking } from '../hooks/useCustomerActivity';
 import { buildBookingRequestEnquiry, createEnquiry } from '../api/enquiries';
 import { getRentalDetails, rentMediaUrl } from '../api/rent';
 import { AppText, Button, Card, ErrorView, Icon, type IconName, LoadingView, NetworkBanner, OwnerContactCard, PropertyLocationMapCard, RemoteImage, Screen, TextField, WatchlistHeartButton } from '../components';
@@ -190,14 +188,15 @@ export function RentDetailScreen() {
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
-  const propertyViewSessionRef = useRef<number | string | null>(null);
   const visitModalSessionRef = useRef<number | string | null>(null);
+  const bookingSubmittedRef = useRef(false);
 
   useEffect(() => {
     if (!showBookingModal || id == null) return;
 
     let active = true;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
+    bookingSubmittedRef.current = false;
 
     const startModalTracking = async () => {
       try {
@@ -207,7 +206,7 @@ export function RentDetailScreen() {
           modalType: 'RESERVE_PROPERTY',
           source: 'PROPERTY_DETAILS',
         });
-        if (!active) return;
+        if (!active || sessionId == null) return;
         visitModalSessionRef.current = sessionId;
         await recordVisitModalEvent(sessionId, {
           eventType: 'MODAL_OPENED',
@@ -229,62 +228,22 @@ export function RentDetailScreen() {
     return () => {
       active = false;
       if (heartbeat) clearInterval(heartbeat);
+      const sessionId = visitModalSessionRef.current;
+      if (sessionId != null && !bookingSubmittedRef.current) {
+        void recordVisitModalEvent(sessionId, {
+          eventType: 'MODAL_CLOSED',
+          eventDetails: { propertyId: id, modalType: 'RESERVE_PROPERTY' },
+        }).catch(() => { });
+      }
       visitModalSessionRef.current = null;
     };
   }, [showBookingModal, id, listingType]);
 
-  useEffect(() => {
-    if (id == null) return;
-
-    let active = true;
-    let heartbeat: ReturnType<typeof setInterval> | null = null;
-
-    const startTracking = async () => {
-      try {
-        const sessionId = await startPropertyViewActivity({
-          propertyId: id,
-          propertyType: listingType,
-          source: 'PROPERTY_DETAILS',
-        });
-        if (!active) {
-          await endPropertyViewActivity(sessionId);
-          return;
-        }
-        propertyViewSessionRef.current = sessionId;
-      } catch {
-        // Activity tracking must not block property details.
-      }
-    };
-
-    void startTracking();
-    heartbeat = setInterval(() => {
-      const sessionId = propertyViewSessionRef.current;
-      if (AppState.currentState === 'active' && sessionId != null) {
-        void heartbeatPropertyViewActivity(sessionId).catch(() => { });
-      }
-    }, 30000);
-
-    const subscription = AppState.addEventListener('change', state => {
-      const sessionId = propertyViewSessionRef.current;
-      if (state !== 'active' && sessionId != null) {
-        void endPropertyViewActivity(sessionId).catch(() => { });
-        propertyViewSessionRef.current = null;
-      } else if (state === 'active' && propertyViewSessionRef.current == null) {
-        void startTracking();
-      }
-    });
-
-    return () => {
-      active = false;
-      subscription.remove();
-      if (heartbeat) clearInterval(heartbeat);
-      const sessionId = propertyViewSessionRef.current;
-      if (sessionId != null) {
-        void endPropertyViewActivity(sessionId).catch(() => { });
-        propertyViewSessionRef.current = null;
-      }
-    };
-  }, [id, listingType]);
+  usePropertyViewTracking({
+    propertyId: id,
+    propertyType: listingType,
+    source: 'PROPERTY_DETAILS',
+  });
 
   const loadData = async () => {
     try {
@@ -405,6 +364,7 @@ export function RentDetailScreen() {
       });
 
       await createEnquiry(payload);
+      bookingSubmittedRef.current = true;
       const visitModalSessionId = visitModalSessionRef.current;
       if (visitModalSessionId != null) {
         void recordVisitModalEvent(visitModalSessionId, {
@@ -419,6 +379,13 @@ export function RentDetailScreen() {
       }
       setBookingSuccess(true);
     } catch (e: any) {
+      const visitModalSessionId = visitModalSessionRef.current;
+      if (visitModalSessionId != null) {
+        void recordVisitModalEvent(visitModalSessionId, {
+          eventType: 'RESERVATION_FAILED',
+          eventDetails: { propertyId: id, listingType, error: e?.message },
+        }).catch(() => { });
+      }
       setBookingError(
         e?.message || 'Failed to submit booking request. Please check your connection and try again.',
       );
@@ -437,7 +404,7 @@ export function RentDetailScreen() {
   }, [id, listingType]);
 
   const renderCurvedHeader = () => (
-    <View style={[styles.curvedHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+    <View style={[styles.curvedHeader, { paddingTop: Math.max(insets.top + spacing.xs, 16) }]}>
       <Pressable
         onPress={() => nav.goBack()}
         hitSlop={8}
@@ -954,7 +921,7 @@ export function RentDetailScreen() {
                 {/* Price Headline & Deposit Pill */}
                 <View style={styles.headlineRow}>
                   <View style={styles.priceContainer}>
-                    <AppText variant="h1" color={colors.primary} style={styles.mainPrice}>
+                    <AppText variant="h3" color={colors.primary} style={styles.mainPrice}>
                       {priceStr}
                     </AppText>
                     <AppText variant="body" color={colors.muted} style={styles.pricePerText}>
@@ -975,7 +942,7 @@ export function RentDetailScreen() {
                 </View>
 
                 {/* Title & Verified Location */}
-                <AppText variant="h2" color={colors.ink} style={styles.propertyTitle}>
+                <AppText variant="description" color={colors.body} style={styles.propertyTitle}>
                   {titleStr}
                 </AppText>
 
@@ -1581,8 +1548,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
   curvedHeaderTitle: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   floatingTopBar: {
     position: 'absolute',
@@ -1847,9 +1813,12 @@ const styles = StyleSheet.create({
   },
   priceContainer: {
     flex: 1,
+    paddingRight: spacing.sm,
   },
   mainPrice: {
-    fontWeight: '800',
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
   },
   pricePerText: {
     fontSize: 13,
@@ -1873,8 +1842,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   propertyTitle: {
-    marginTop: spacing.xs,
-    marginBottom: spacing.xs,
+    marginTop: spacing.sm,
+    marginBottom: spacing.sm,
+    fontWeight: '400',
+    fontSize: 14,
+    lineHeight: 21,
   },
   locRow: {
     flexDirection: 'row',

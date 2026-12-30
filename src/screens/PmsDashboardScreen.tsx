@@ -279,7 +279,7 @@ function DashboardHeader({
       styles.header,
       compact && styles.headerCompact,
       extraCompact && styles.headerExtraCompact,
-      { paddingTop: insets.top + (compact ? 8 : 14) },
+      { paddingTop: insets.top + (compact ? 4 : 6) },
     ]}>
       <View style={[
         styles.brandRow,

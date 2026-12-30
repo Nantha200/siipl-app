@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   AppState,
   Alert,
+  BackHandler,
   Image,
   Keyboard,
   Modal,
@@ -223,12 +224,32 @@ function DataFields({ record }: { record: DataRecord }) {
   }
   return (
     <View style={styles.fields}>
-      {fields.map(([key, label, value], index) => (
-        <View key={`${key}-${index}`} style={styles.fieldRow}>
-          <AppText variant="caption" color={colors.muted} style={styles.fieldLabel}>{label}</AppText>
-          <AppText variant="caption" color={colors.ink} style={styles.fieldValue}>{value}</AppText>
-        </View>
-      ))}
+      {fields.map(([key, label, value], index) => {
+        const isLongValue = value.length > 32;
+        const isLast = index === fields.length - 1;
+        return (
+          <View
+            key={`${key}-${index}`}
+            style={[
+              styles.fieldRow,
+              isLongValue && styles.fieldRowStacked,
+              isLast && { borderBottomWidth: 0 },
+            ]}>
+            <AppText
+              variant="caption"
+              color={colors.muted}
+              style={[styles.fieldLabel, isLongValue && styles.fieldLabelStacked]}>
+              {label}
+            </AppText>
+            <AppText
+              variant="caption"
+              color={colors.ink}
+              style={[styles.fieldValue, isLongValue && styles.fieldValueStacked]}>
+              {value}
+            </AppText>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -583,6 +604,33 @@ export function MyTenancyScreen() {
   const [paymentResponsibilityAccepted, setPaymentResponsibilityAccepted] = useState(false);
   const [showRequestList, setShowRequestList] = useState(true);
   const [requestSearch, setRequestSearch] = useState('');
+  const [invitationMode, setInvitationMode] = useState(false);
+  const [enteredFromNotification, setEnteredFromNotification] = useState(
+    String(route.name) !== 'OnboardingTab',
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      const onBackPress = () => {
+        if (enteredFromNotification && nav.canGoBack()) {
+          nav.goBack();
+          return true;
+        }
+        if (activeSection !== 'OVERVIEW') {
+          setInvitationMode(false);
+          setActiveSection('OVERVIEW');
+          return true;
+        }
+        if (!showRequestList && applications.length > 0) {
+          setShowRequestList(true);
+          return true;
+        }
+        return false;
+      };
+      const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+      return () => sub.remove();
+    }, [activeSection, applications.length, enteredFromNotification, nav, showRequestList]),
+  );
 
   const activeApplicationRecord = isRecord(unwrap(application))
     ? (unwrap(application) as DataRecord)
@@ -591,13 +639,23 @@ export function MyTenancyScreen() {
     ? getValue(activeApplicationRecord, ['onboardingId', 'tenantOnboardingId', 'onboardingCaseId', 'onboardingRecordId'])
     : undefined;
   const matchesProfileApp =
-    !activeApplicationId ||
-    !user?.applicationId ||
-    String(user.applicationId) === String(activeApplicationId);
+    !activeApplicationId
+      ? true
+      : user?.applicationId
+        ? String(user.applicationId) === String(activeApplicationId)
+        : applications.length <= 1;
+  const selectedAppStatus = String(
+    getValue(activeApplicationRecord ?? {}, ['status', 'applicationStatus']) ?? '',
+  ).toUpperCase();
+  const selectedAppApproved =
+    selectedAppStatus === 'APPROVED' ||
+    selectedAppStatus === 'ACTIVE' ||
+    selectedAppStatus === 'COMPLETED' ||
+    selectedAppStatus === 'ONBOARDED';
   const effectiveOnboardingId =
     selectedAppOwnOnboardingId ??
     (matchesProfileApp ? user?.onboardingId : undefined) ??
-    activeApplicationId ??
+    (selectedAppApproved ? activeApplicationId : undefined) ??
     (matchesProfileApp ? user?.applicationId : undefined) ??
     (!activeApplicationId && applications[0]
       ? getValue(applications[0], ['onboardingId', 'tenantOnboardingId', 'onboardingCaseId', 'onboardingRecordId', 'id'])
@@ -626,7 +684,7 @@ export function MyTenancyScreen() {
   const [submittingVacate, setSubmittingVacate] = useState(false);
 
   const handleSubmitMaintenance = async () => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       Alert.alert('Active tenancy required', 'Maintenance requests are available after your tenancy is linked to this account.');
       return;
@@ -686,7 +744,7 @@ export function MyTenancyScreen() {
   };
 
   const handleSubmitRenewal = async () => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       Alert.alert('Active tenancy required', 'Renewal requests are available after your tenancy is linked to this account.');
       return;
@@ -719,7 +777,7 @@ export function MyTenancyScreen() {
   };
 
   const handleSubmitVacate = async () => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       Alert.alert('Active tenancy required', 'A vacate notice can only be submitted for a linked tenancy.');
       return;
@@ -763,7 +821,11 @@ export function MyTenancyScreen() {
     }
   }, []);
 
-  const loadData = useCallback(async (preferredApplicationId?: string, preferLatestApplication = false) => {
+  const loadData = useCallback(async (
+    preferredApplicationId?: string,
+    preferLatestApplication = false,
+    preferApprovedApplication = false,
+  ) => {
     const customer = sessionStore.getUser();
     if (!customer) return;
 
@@ -813,8 +875,19 @@ export function MyTenancyScreen() {
     const matchedApplication = applicationRecords.find(record =>
       getValue(record, ['applicationId', 'id']) === profileApplicationId,
     );
+    const isAppApprovedRecord = (record?: DataRecord) => {
+      if (!record) return false;
+      const st = String(getValue(record, ['status', 'applicationStatus']) ?? '').toUpperCase();
+      return ['APPROVED', 'ACTIVE', 'COMPLETED', 'ONBOARDED'].includes(st);
+    };
+    const latestApprovedApplication = applicationRecords.find(isAppApprovedRecord);
     const selectedApplication = preferredApplication
-      ?? (preferLatestApplication ? applicationRecords[0] : matchedApplication ?? applicationRecords[0]);
+      ?? (preferApprovedApplication
+        ? (preferLatestApplication
+          ? (latestApprovedApplication ?? (isAppApprovedRecord(matchedApplication) ? matchedApplication : undefined))
+          : ((isAppApprovedRecord(matchedApplication) ? matchedApplication : undefined) ?? latestApprovedApplication))
+        ?? (preferLatestApplication ? applicationRecords[0] : matchedApplication ?? applicationRecords[0])
+        : (preferLatestApplication ? applicationRecords[0] : matchedApplication ?? applicationRecords[0]));
     const selectedId =
       getValue(selectedApplication ?? {}, ['applicationId', 'id']) ||
       (applicationRecords.length === 0 ? (preferredApplicationId || (preferLatestApplication ? '' : profileApplicationId)) : '') ||
@@ -905,17 +978,24 @@ export function MyTenancyScreen() {
 
   const loadSafely = useCallback(() => {
     const paramAppId = route.params?.applicationId != null ? String(route.params.applicationId) : undefined;
+    const targetSection = route.params?.section ?? activeSection;
+    const preferApproved =
+      !paramAppId &&
+      (targetSection === 'KYC' ||
+        targetSection === 'AGREEMENTS' ||
+        targetSection === 'PAYMENTS' ||
+        targetSection === 'PROGRESS');
     const preferredId = paramAppId || activeApplicationIdRef.current || undefined;
     const preferLatest = route.params?.preferLatest ?? !preferredId;
-    loadData(preferredId, preferLatest).catch(error => {
+    loadData(preferredId, preferLatest, preferApproved).catch(error => {
       setErrors({ screen: toApiError(error).message });
       setLoading(false);
       setRefreshing(false);
     });
-  }, [loadData, route.params?.applicationId, route.params?.preferLatest]);
+  }, [activeSection, loadData, route.params?.applicationId, route.params?.preferLatest, route.params?.section]);
 
   const loadMoveInStage = useCallback(async () => {
-    const onboardingId = effectiveOnboardingId ?? user?.onboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       setMoveInStage(null);
       setMoveInStageError('');
@@ -934,7 +1014,7 @@ export function MyTenancyScreen() {
   }, [effectiveOnboardingId, user?.onboardingId]);
 
   const loadPayments = useCallback(async () => {
-    const onboardingId = effectiveOnboardingId ?? user?.onboardingId;
+    const onboardingId = effectiveOnboardingId;
     const appId = activeApplicationId ?? onboardingId;
     if (!onboardingId) {
       setTenantPayments([]);
@@ -1016,7 +1096,7 @@ export function MyTenancyScreen() {
   }, [activeApplicationId, activeApplicationRecord, effectiveOnboardingId, onboarding, user?.onboardingId]);
 
   const loadTimeline = useCallback(async () => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       setTimeline(null);
       setTimelineError('');
@@ -1034,7 +1114,7 @@ export function MyTenancyScreen() {
   }, [effectiveOnboardingId, user?.onboardingId]);
 
   const loadKeyHandovers = useCallback(async () => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       setKeyHandovers([]);
       setKeyHandoverError('');
@@ -1053,7 +1133,7 @@ export function MyTenancyScreen() {
 
   const confirmKeyHandover = (handover: TenantKeyHandover) => {
     const handoverId = String(handover.id);
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId || acknowledgingHandoverId) return;
     Alert.alert(
       'Acknowledge key handover',
@@ -1081,6 +1161,7 @@ export function MyTenancyScreen() {
   useEffect(() => {
     if (activeSection === 'PAYMENTS' && user?.role === 'CUSTOMER') loadPayments();
     if (activeSection === 'PROGRESS' && user?.role === 'CUSTOMER') {
+      loadPayments();
       loadTimeline();
       loadKeyHandovers();
       loadMoveInStage();
@@ -1138,12 +1219,18 @@ export function MyTenancyScreen() {
 
   useEffect(() => {
     if (!route.params?.section) return;
+    if (String(route.name) !== 'OnboardingTab') {
+      setEnteredFromNotification(true);
+    }
     setActiveSection(route.params.section);
+    if (route.params.section !== 'APPLICATION' || route.params.applicationId != null) {
+      setShowRequestList(false);
+    }
     nav.setParams({ section: undefined });
-  }, [nav, route.params?.section]);
+  }, [nav, route.name, route.params?.applicationId, route.params?.section]);
 
   const loadAgreements = useCallback(async (explicitId?: string | number) => {
-    const onboardingId = explicitId ?? effectiveOnboardingId ?? user?.onboardingId ?? sessionStore.getUser()?.onboardingId;
+    const onboardingId = explicitId ?? effectiveOnboardingId;
     if (!onboardingId) {
       setAgreements(null);
       setAgreementStatuses({});
@@ -1193,7 +1280,7 @@ export function MyTenancyScreen() {
   const paymentsAgreementsCheckedRef = useRef(false);
 
   useEffect(() => {
-    if (activeSection === 'AGREEMENTS' && user?.role === 'CUSTOMER') {
+    if ((activeSection === 'AGREEMENTS' || activeSection === 'PROGRESS') && user?.role === 'CUSTOMER') {
       loadAgreements();
     }
   }, [activeSection, effectiveOnboardingId, loadAgreements, user?.onboardingId, user?.role]);
@@ -1238,7 +1325,14 @@ export function MyTenancyScreen() {
     refreshCustomerProfile().catch(() => { });
     loadSafely();
     loadOperationLists(effectiveOnboardingId ?? user?.onboardingId);
-    if (activeSection === 'AGREEMENTS') {
+    if (activeSection === 'OVERVIEW') {
+      if (effectiveOnboardingId) {
+        loadAgreements(effectiveOnboardingId);
+        loadPayments();
+        loadMoveInStage();
+        loadKeyHandovers();
+      }
+    } else if (activeSection === 'AGREEMENTS') {
       loadAgreements(effectiveOnboardingId);
     } else if (activeSection === 'PAYMENTS') {
       loadAgreements(effectiveOnboardingId);
@@ -1421,7 +1515,7 @@ export function MyTenancyScreen() {
   };
 
   const handleAgreementFileAction = async (agreementId: string, action: 'upload' | 'edit') => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     const file = agreementFiles[agreementId];
     if (!onboardingId || !file) {
       Alert.alert('Signed agreement required', 'Choose the signed agreement file first.');
@@ -1450,7 +1544,7 @@ export function MyTenancyScreen() {
   };
 
   const handleSubmitAgreement = async (agreementId: string, action: 'submit' | 'acknowledge') => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) {
       Alert.alert('Onboarding unavailable', 'Your account does not have an onboarding ID linked yet.');
       return;
@@ -1482,7 +1576,7 @@ export function MyTenancyScreen() {
   };
 
   const handleDownloadAgreement = async (agreementId: string, kind: 'original' | 'uploaded', record: DataRecord) => {
-    const onboardingId = user?.onboardingId ?? effectiveOnboardingId;
+    const onboardingId = effectiveOnboardingId;
     if (!onboardingId) return;
     setAgreementActionId(agreementId);
     try {
@@ -1765,6 +1859,7 @@ export function MyTenancyScreen() {
     const cleanToken = safeDecodeToken(rawToken);
     if (!cleanToken.trim()) return;
     let active = true;
+    setInvitationMode(true);
     setActiveSection('APPLICATION');
     setValidatedTokenLoading(true);
     setValidatedTokenError('');
@@ -1817,6 +1912,7 @@ export function MyTenancyScreen() {
     const invitation = invitations.find(item => String(item.invitationId) === String(invitationId));
     if (!invitation) return;
 
+    setInvitationMode(true);
     setActiveSection('APPLICATION');
     if (invitation.status.toUpperCase() === 'ACCEPTED') {
       setSelectedInvitation(invitation);
@@ -2646,7 +2742,7 @@ export function MyTenancyScreen() {
         style={[
           styles.fixedTopBar,
           {
-            paddingTop: Math.max(insets.top + spacing.sm, Platform.select({ ios: 54, default: 28 })),
+            paddingTop: Math.max(insets.top + spacing.xs, Platform.select({ ios: 48, default: 20 })),
           },
         ]}>
         <View style={styles.topAppBarRow}>
@@ -2665,10 +2761,13 @@ export function MyTenancyScreen() {
                     </AppText>
                   </Pressable>
                   <View style={{ flex: 1 }}>
-                    <AppText variant="caption" color="#86EFDC" style={styles.eyebrow}>
-                      {activeApplicationId ? `TENANCY #${activeApplicationId}` : 'TENANT PORTAL'}
-                    </AppText>
-                    <AppText variant="h3" color="#FFFFFF" numberOfLines={1} style={{ fontWeight: '800' }}>
+                    <View style={styles.brandRow}>
+                      <View style={styles.brandDot} />
+                      <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+                        {activeApplicationId ? `TENANCY #${activeApplicationId}` : 'TENANT PORTAL'}
+                      </AppText>
+                    </View>
+                    <AppText variant="h2" color="#FFFFFF" numberOfLines={1} style={styles.title}>
                       {(() => {
                         const activeApp = applications.find(
                           a => getValue(a, ['applicationId', 'id']) === activeApplicationId,
@@ -2682,15 +2781,50 @@ export function MyTenancyScreen() {
                 </View>
               ) : (
                 <>
-                  <View style={styles.brandRow}>
-                    <View style={styles.brandDot} />
-                    <AppText variant="caption" color="#86EFDC" style={styles.eyebrow}>
-                      TENANT PORTAL
-                    </AppText>
-                  </View>
-                  <AppText variant="h2" color="#FFFFFF" style={styles.title}>
-                    Hello, {firstName}
-                  </AppText>
+                  {String(route.name) !== 'OnboardingTab' ? (
+                    <View style={styles.subHeaderRow}>
+                      <Pressable
+                        onPress={() => {
+                          if (nav.canGoBack()) {
+                            nav.goBack();
+                          } else {
+                            nav.navigate('Tabs', { screen: 'DashboardTab' });
+                          }
+                        }}
+                        hitSlop={8}
+                        style={styles.backToHubPill}
+                        accessibilityRole="button"
+                        accessibilityLabel="Go back">
+                        <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+                        <AppText variant="caption" color="#FFFFFF" style={styles.backToHubText}>
+                          Back
+                        </AppText>
+                      </Pressable>
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.brandRow}>
+                          <View style={styles.brandDot} />
+                          <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+                            TENANT PORTAL
+                          </AppText>
+                        </View>
+                        <AppText variant="h2" color="#FFFFFF" style={styles.title} numberOfLines={1}>
+                          Hello, {firstName}
+                        </AppText>
+                      </View>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={styles.brandRow}>
+                        <View style={styles.brandDot} />
+                        <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+                          TENANT PORTAL
+                        </AppText>
+                      </View>
+                      <AppText variant="h2" color="#FFFFFF" style={styles.title}>
+                        Hello, {firstName}
+                      </AppText>
+                    </>
+                  )}
                   <AppText variant="caption" color="#CBD5E1" style={styles.headerSubtitle} numberOfLines={1}>
                     Manage your home, KYC, agreements & payments
                   </AppText>
@@ -2699,7 +2833,11 @@ export function MyTenancyScreen() {
             ) : (
               <View style={styles.subHeaderRow}>
                 <Pressable
-                  onPress={() => setActiveSection('OVERVIEW')}
+                  onPress={() => {
+                    setEnteredFromNotification(false);
+                    setInvitationMode(false);
+                    setActiveSection('OVERVIEW');
+                  }}
                   style={styles.backToHubPill}
                   accessibilityRole="button"
                   accessibilityLabel="Back to Tenant Hub">
@@ -2709,10 +2847,13 @@ export function MyTenancyScreen() {
                   </AppText>
                 </Pressable>
                 <View style={{ flex: 1 }}>
-                  <AppText variant="caption" color="#86EFDC" style={styles.eyebrow}>
-                    TENANT PORTAL
-                  </AppText>
-                  <AppText variant="h3" color="#FFFFFF" numberOfLines={1} style={{ fontWeight: '800' }}>
+                  <View style={styles.brandRow}>
+                    <View style={styles.brandDot} />
+                    <AppText variant="caption" color="#F5C2C4" style={styles.eyebrow}>
+                      TENANT PORTAL
+                    </AppText>
+                  </View>
+                  <AppText variant="h2" color="#FFFFFF" numberOfLines={1} style={styles.title}>
                     {activeSectionMeta?.title ?? 'Tenancy'}
                   </AppText>
                 </View>
@@ -2732,7 +2873,7 @@ export function MyTenancyScreen() {
           </Pressable>
         </View>
 
-        {activeSection !== 'OVERVIEW' ? (
+        {activeSection !== 'OVERVIEW' && !invitationMode && !selectedInvitation ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -2778,6 +2919,87 @@ export function MyTenancyScreen() {
 
         {activeSection === 'OVERVIEW' && showRequestList && applications.length > 0 ? (
           <View style={{ paddingBottom: 24 }}>
+            {!selectedInvitation && sentInvitationGroups.length > 0 ? (
+              <Card style={[styles.mainCard, { borderColor: '#F59E0B', borderWidth: 1.5, backgroundColor: '#FFFBEB', marginBottom: 16 }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.xs }}>
+                  <Icon name="bell" size={18} color="#D97706" />
+                  <AppText variant="label" style={{ color: '#92400E', fontWeight: '800' }}>
+                    Property Application Invitation
+                  </AppText>
+                </View>
+                <AppText variant="caption" color="#78350F" style={{ marginBottom: spacing.sm }}>
+                  You have received an official invitation from property management to apply for a verified rental property.
+                </AppText>
+                {sentInvitationGroups.map(group => {
+                  const invitation = group.primary;
+                  const invExpired =
+                    invitation.status.toUpperCase() === 'EXPIRED' ||
+                    (!!invitation.expiresAt &&
+                      !Number.isNaN(Date.parse(invitation.expiresAt)) &&
+                      Date.parse(invitation.expiresAt) < Date.now());
+                  const invPrice =
+                    invitation.propertyType === 'LEASE'
+                      ? invitation.leaseAmount ?? invitation.monthlyRent
+                      : invitation.monthlyRent ?? invitation.leaseAmount;
+                  return (
+                    <View key={`overview-invitation-${group.key}`} style={{ backgroundColor: '#FFFFFF', padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: '#FDE68A', marginBottom: spacing.sm }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, gap: 6, flexWrap: 'wrap' }}>
+                        <AppText variant="label" color={colors.ink}>
+                          Ref: {invitation.invitationReference}
+                        </AppText>
+                        <View style={{ backgroundColor: '#EFF6FF', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 }}>
+                          <AppText variant="caption" color="#2563EB" style={{ fontWeight: '700' }}>
+                            {invitation.propertyType || 'RENT'} • ID {invitation.propertyId}
+                          </AppText>
+                        </View>
+                      </View>
+                      {invitation.propertyTitle || invitation.propertyLocation || invPrice ? (
+                        <View style={{ marginBottom: spacing.xs, gap: 2 }}>
+                          {invitation.propertyTitle ? (
+                            <AppText variant="caption" color={colors.ink} style={{ fontWeight: '700' }}>
+                              {invitation.propertyTitle}
+                              {invPrice ? ` · ₹${invPrice.toLocaleString('en-IN')}` : ''}
+                            </AppText>
+                          ) : null}
+                          {invitation.propertyLocation ? (
+                            <AppText variant="caption" color={colors.muted}>
+                              {invitation.propertyLocation}
+                            </AppText>
+                          ) : null}
+                        </View>
+                      ) : null}
+                      {invitation.expiresAt ? (
+                        <AppText variant="caption" color={invExpired ? colors.error : '#92400E'} style={{ marginBottom: spacing.xs, fontWeight: '600' }}>
+                          {invExpired
+                            ? `Expired on ${invitation.expiresAt.slice(0, 10)}`
+                            : `Expires: ${invitation.expiresAt.slice(0, 10)}`}
+                        </AppText>
+                      ) : null}
+                      {invitation.message ? (
+                        <AppText variant="caption" color={colors.muted} style={{ marginBottom: spacing.sm }}>
+                          "{invitation.message}"
+                        </AppText>
+                      ) : null}
+                      {invitationError && !pendingInvitationAcceptance ? (
+                        <AppText variant="caption" color={colors.error} style={{ marginBottom: spacing.sm }}>
+                          {invitationError}
+                        </AppText>
+                      ) : null}
+                      <Button
+                        label={invExpired ? 'Invitation Expired' : 'Accept Invitation'}
+                        onPress={() => {
+                          setInvitationMode(true);
+                          setActiveSection('APPLICATION');
+                          handleAcceptInvitation(invitation);
+                        }}
+                        loading={acceptingInvitationId === invitation.invitationId}
+                        disabled={invExpired || !!acceptingInvitationId || !!pendingInvitationAcceptance}
+                      />
+                    </View>
+                  );
+                })}
+              </Card>
+            ) : null}
             <View
               style={{
                 flexDirection: 'row',
@@ -3136,6 +3358,7 @@ export function MyTenancyScreen() {
                   if (!activeApplicationId && applications.length === 0 && nextActionHub.section === 'APPLICATION') {
                     setShowNewApplication(true);
                   }
+                  setInvitationMode(nextActionHub.cta === 'Review Invitation');
                   setActiveSection(nextActionHub.section);
                 }}
                 style={[
@@ -3377,7 +3600,7 @@ export function MyTenancyScreen() {
             ) : null}
 
             {/* Pending Invitations Banner (API 5 & 6) */}
-            {!selectedInvitation && sentInvitationGroups.length > 0 ? (
+            {!selectedInvitation && sentInvitationGroups.length > 0 && (invitationMode || applications.length === 0 || showNewApplication) ? (
               <Card style={[styles.mainCard, { borderColor: '#F59E0B', borderWidth: 1.5, backgroundColor: '#FFFBEB' }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.xs }}>
                   <Icon name="bell" size={18} color="#D97706" />
@@ -3460,40 +3683,8 @@ export function MyTenancyScreen() {
               </Card>
             ) : null}
 
-            <Card style={[styles.mainCard, selectedInvitation && { display: 'none' }]}>
-              <SectionTitle title="My Application" subtitle="Your submitted tenant applications" icon="fileText" />
-              {applications.length > 1 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.applicationTabs}>
-                  {applications.map((record, index) => {
-                    const id = getValue(record, ['applicationId', 'id']);
-                    if (!id) return null;
-                    const selected = id === activeApplicationId;
-                    const st = getValue(record, ['status', 'applicationStatus']);
-                    const propType = getValue(record, ['propertyType', 'listingType']);
-                    return (
-                      <Pressable
-                        key={`${id}-${index}`}
-                        onPress={() => handleSelectApplication(id)}
-                        style={[
-                          styles.applicationTab,
-                          selected && { backgroundColor: '#17365D', borderColor: '#17365D' },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}>
-                        <AppText
-                          variant="caption"
-                          color={selected ? '#FFFFFF' : '#17365D'}
-                          style={{ fontWeight: selected ? '800' : '700' }}>
-                          {`App #${id}${propType ? ` · ${propType.toUpperCase()}` : ''}${st ? ` · ${humanizeKey(st)}` : ''}`}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
+            <Card style={[styles.mainCard, (selectedInvitation || invitationMode) && { display: 'none' }]}>
+              <SectionTitle title="My Application" subtitle="Selected property application details" icon="fileText" />
               {errors.application ? (
                 <View style={styles.errorBox}>
                   <AppText variant="caption" color={colors.error}>{errors.application}</AppText>
@@ -4064,49 +4255,7 @@ export function MyTenancyScreen() {
             </Card>
           ) : (
             <Card style={styles.mainCard}>
-              <SectionTitle title="Documents / KYC" subtitle="Select your property and manage uploaded KYC documents" icon="inbox" />
-              {applications.length > 0 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
-                  {applications.map((appRec, idx) => {
-                    const id = getValue(appRec, ['applicationId', 'id']) ?? String(idx);
-                    const propTitle =
-                      getValue(appRec, ['propertyTitle', 'propertyName', 'title']) ??
-                      `Property #${getValue(appRec, ['propertyId']) ?? id}`;
-                    const propType = getValue(appRec, ['propertyType', 'listingType']) ?? '';
-                    const isSelected = String(activeApplicationId) === String(id);
-                    return (
-                      <Pressable
-                        key={String(id)}
-                        onPress={() => handleSelectApplication(String(id))}
-                        style={{
-                          paddingHorizontal: 12,
-                          paddingVertical: 9,
-                          borderRadius: 10,
-                          borderWidth: isSelected ? 2 : 1,
-                          borderColor: isSelected ? '#7F1D1D' : '#CBD5E1',
-                          backgroundColor: isSelected ? '#FEF2F2' : '#FFFFFF',
-                          minWidth: 150,
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isSelected }}>
-                        <AppText
-                          variant="caption"
-                          color={isSelected ? '#7F1D1D' : '#0F172A'}
-                          numberOfLines={1}
-                          style={{ fontWeight: '800', fontSize: 12 }}>
-                          {propTitle}
-                        </AppText>
-                        <AppText variant="caption" color="#64748B" style={{ fontSize: 10, marginTop: 2 }}>
-                          App #{String(id)}{propType ? ` · ${propType}` : ''}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
+              <SectionTitle title="Documents / KYC" subtitle="Manage uploaded KYC documents for this property" icon="inbox" />
               {kycSummary ? (() => {
                 const summaryRec = isRecord(unwrap(kycSummary)) ? (unwrap(kycSummary) as DataRecord) : {};
                 const overallStatus = getKycSummaryStatus(summaryRec);
@@ -4221,36 +4370,27 @@ export function MyTenancyScreen() {
         {activeSection === 'PROGRESS' ? (
           <Card style={styles.mainCard}>
             <SectionTitle title="Move-In & Key Handover" subtitle="Live move-in readiness, key handover checklist & onboarding progress" icon="layers" />
-            {/* 5-Step Progress Tracker: Application -> KYC -> Agreement -> Payments -> Move-In */}
+            {/* 5-Step Progress Tracker: synced with Overview Onboarding Journey */}
             {(() => {
-              const rawStage = String(
-                getValue(trackerRecord ?? {}, ['currentStage', 'stage']) ??
-                timeline?.currentStage ??
-                onboardingStatus ??
-                'APPLICATION',
-              ).toUpperCase();
-              const steps = [
-                { key: 'APPLICATION', label: 'Application' },
-                { key: 'KYC', label: 'KYC' },
-                { key: 'AGREEMENT', label: 'Agreement' },
-                { key: 'PAYMENT', label: 'Payments' },
-                { key: 'MOVE_IN', label: 'Move-In' },
-              ];
-              const stageIdx =
-                rawStage.includes('COMPLETED') || rawStage.includes('ONBOARDED')
-                  ? 5
-                  : rawStage.includes('MOVE') || rawStage.includes('HANDOVER')
-                    ? 4
-                    : rawStage.includes('PAY')
-                      ? 3
-                      : rawStage.includes('AGREEMENT')
-                        ? 2
-                        : rawStage.includes('KYC')
-                          ? 1
-                          : 0;
+              const activeJourneyStep = journeyStepsHub.find(s => s.active);
+              const stageBadgeLabel = moveInCompletedHub
+                ? 'Completed'
+                : activeJourneyStep
+                  ? activeJourneyStep.label
+                  : humanizeKey(
+                    String(
+                      getValue(trackerRecord ?? {}, ['currentStage', 'stage']) ??
+                      timeline?.currentStage ??
+                      onboardingStatus ??
+                      'APPLICATION',
+                    ).toUpperCase(),
+                  );
+              const showNextAction =
+                nextActionHub.title !== 'Everything Is Up to Date' || !moveInCompletedHub;
               const nextActionText =
-                getValue(trackerRecord ?? {}, ['nextAction']) ??
-                timeline?.outstandingTasks?.[0];
+                nextActionHub.title !== 'Everything Is Up to Date'
+                  ? `${nextActionHub.title} — ${nextActionHub.subtitle}`
+                  : 'All onboarding steps are complete.';
               return (
                 <View style={[styles.recordCard, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0', marginBottom: 12 }]}>
                   <View style={[styles.recordTitleRow, { marginBottom: 8 }]}>
@@ -4259,14 +4399,20 @@ export function MyTenancyScreen() {
                     </AppText>
                     <View style={styles.statusBadge}>
                       <AppText variant="caption" color={colors.primary} style={styles.statusText}>
-                        {humanizeKey(rawStage)}
+                        {stageBadgeLabel}
                       </AppText>
                     </View>
                   </View>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {steps.map((step, idx) => {
-                      const completed = idx < stageIdx || stageIdx === 5;
-                      const current = idx === stageIdx;
+                    {journeyStepsHub.map((step, idx) => {
+                      const completed = step.done;
+                      const current = step.active;
+                      const stepLabel =
+                        step.key === 'APP'
+                          ? 'Application'
+                          : step.key === 'PAY'
+                            ? 'Payments'
+                            : step.label;
                       return (
                         <View
                           key={step.key}
@@ -4304,13 +4450,13 @@ export function MyTenancyScreen() {
                             color={completed ? '#940106' : current ? colors.primary : colors.muted}
                             numberOfLines={1}
                             style={{ fontSize: 10.5, fontWeight: '700' }}>
-                            {step.label}
+                            {stepLabel}
                           </AppText>
                         </View>
                       );
                     })}
                   </View>
-                  {nextActionText ? (
+                  {showNextAction ? (
                     <View style={[styles.noticeBox, { marginTop: 10, marginBottom: 0, backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
                       <Icon name="clock" size={15} color="#2563EB" />
                       <AppText variant="caption" color="#1E40AF" style={{ flex: 1, fontWeight: '700' }}>
@@ -4328,113 +4474,165 @@ export function MyTenancyScreen() {
               </View>
             ) : null}
             {/* Live Move-In Stage Readiness Banner */}
-            {moveInStage ? (
+            {moveInStage ? (() => {
+              const rawMoveInStatus = String(moveInStage.stage || moveInStage.status || 'PENDING').toUpperCase();
+              const isMoveInActuallyCompleted =
+                rawMoveInStatus.includes('COMPLETED') ||
+                rawMoveInStatus === 'ONBOARDED' ||
+                trackerCurrentStageHub === 'ONBOARDED' ||
+                trackerCurrentStageHub.includes('COMPLETED') ||
+                trackerMoveInStatusHub.includes('COMPLETED') ||
+                isTrackerStepDone('MOVE_IN') ||
+                handoverCompletedHub;
+              const effectiveMoveInStatus = isMoveInActuallyCompleted
+                ? 'COMPLETED'
+                : rawMoveInStatus === 'MOVE_IN' && moveInStage.eligible === true
+                  ? 'READY_FOR_MOVE_IN'
+                  : rawMoveInStatus;
+              const isReady = effectiveMoveInStatus === 'READY_FOR_MOVE_IN';
+              const isCompleted = effectiveMoveInStatus === 'COMPLETED';
+              return (
               <View
                 style={[
                   styles.recordCard,
                   {
-                    borderColor:
-                      String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN'
-                        ? '#F5C2C4'
-                        : String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                          ? '#93C5FD'
-                          : '#FED7AA',
-                    backgroundColor:
-                      String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN'
-                        ? '#FDF2F2'
-                        : String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                          ? '#EFF6FF'
-                          : '#FFFBEB',
+                    borderColor: isCompleted ? '#F5C2C4' : isReady ? '#BFDBFE' : '#FED7AA',
+                    backgroundColor: isCompleted ? '#FDF2F2' : isReady ? '#EFF6FF' : '#FFFBEB',
                     marginBottom: 12,
+                    padding: 14,
+                    gap: 10,
                   },
                 ]}>
-                <View style={styles.recordTitleRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <View style={[styles.recordTitleRow, { alignItems: 'center' }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <View
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 14,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: isCompleted ? '#940106' : isReady ? '#2563EB' : '#D97706',
+                      }}>
+                      <Icon
+                        name={isCompleted || isReady ? 'check' : 'clock'}
+                        size={15}
+                        color={colors.white}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <AppText
+                        variant="caption"
+                        color={isCompleted ? '#940106' : isReady ? '#1E40AF' : '#92400E'}
+                        style={{ fontWeight: '700', letterSpacing: 0.4, fontSize: 10.5 }}>
+                        MOVE-IN STATUS
+                      </AppText>
+                      <AppText
+                        variant="label"
+                        color={isCompleted ? '#940106' : isReady ? '#1E40AF' : '#92400E'}
+                        style={{ fontWeight: '800', fontSize: 15 }}>
+                        {humanizeKey(effectiveMoveInStatus)}
+                      </AppText>
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={loadMoveInStage}
+                    disabled={moveInStageLoading}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: colors.white,
+                      borderWidth: 1,
+                      borderColor: isCompleted ? '#F5C2C4' : isReady ? '#BFDBFE' : '#FED7AA',
+                      opacity: moveInStageLoading || pressed ? 0.65 : 1,
+                    })}>
                     <Icon
-                      name={
-                        String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                          ? 'check'
-                          : String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN'
-                            ? 'check'
-                            : 'clock'
-                      }
-                      size={18}
-                      color={
-                        String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN'
-                          ? '#940106'
-                          : String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                            ? '#2563EB'
-                            : '#D97706'
-                      }
+                      name="refresh"
+                      size={13}
+                      color={isCompleted ? '#940106' : isReady ? '#1E40AF' : '#92400E'}
                     />
                     <AppText
-                      variant="label"
-                      color={
-                        String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN'
-                          ? '#940106'
-                          : String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                            ? '#1E40AF'
-                            : '#92400E'
-                      }
-                      style={{ fontWeight: '700' }}>
-                      Move-In Status: {humanizeKey(String(moveInStage.stage || moveInStage.status || 'PENDING'))}
+                      variant="caption"
+                      color={isCompleted ? '#940106' : isReady ? '#1E40AF' : '#92400E'}
+                      style={{ fontWeight: '700', fontSize: 11.5 }}>
+                      {moveInStageLoading ? 'Refreshing…' : 'Refresh'}
                     </AppText>
-                  </View>
-                  <Button
-                    label="Refresh"
-                    variant="ghost"
-                    fullWidth={false}
-                    onPress={loadMoveInStage}
-                    loading={moveInStageLoading}
-                    disabled={moveInStageLoading}
-                  />
+                  </Pressable>
                 </View>
+
                 <AppText
                   variant="caption"
-                  color={
-                    String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN'
-                      ? '#940106'
-                      : String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                        ? '#1E40AF'
-                        : '#92400E'
-                  }
-                  style={{ marginTop: 4 }}>
-                  {String(moveInStage.stage || moveInStage.status) === 'READY_FOR_MOVE_IN' || moveInStage.eligible === true
-                    ? 'All payments & agreements complete. Waiting for admin/staff key handover confirmation.'
-                    : String(moveInStage.stage || moveInStage.status) === 'COMPLETED'
-                      ? 'Physical handover and move-in completed. Welcome home!'
+                  color={isCompleted ? '#7F1D1D' : isReady ? '#1E40AF' : '#92400E'}
+                  style={{ lineHeight: 18 }}>
+                  {isCompleted
+                    ? 'Physical handover and move-in completed. Welcome home!'
+                    : isReady || moveInStage.eligible === true
+                      ? 'All payments & agreements complete. Waiting for admin/staff key handover confirmation.'
                       : String(moveInStage.message || 'Move-in is locked until your application is approved, agreements are verified, deposit is paid, and first rent/lease payment is cleared.')}
                 </AppText>
-                {String(moveInStage.stage || moveInStage.status) === 'COMPLETED' ? (
-                  <View style={{ marginTop: 8, gap: 3 }}>
+
+                {isCompleted && (moveInStage.moveInDate || moveInStage.completedAt || moveInStage.handoverNotes) ? (
+                  <View
+                    style={{
+                      backgroundColor: colors.white,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: '#F5C2C4',
+                      padding: 10,
+                      gap: 6,
+                    }}>
                     {moveInStage.moveInDate ? (
-                      <AppText variant="caption" color="#1E40AF">
-                        Move-in date: {String(moveInStage.moveInDate)}
-                      </AppText>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <AppText variant="caption" color={colors.muted}>Move-in Date</AppText>
+                        <AppText variant="caption" color={colors.ink} style={{ fontWeight: '700' }}>
+                          {String(moveInStage.moveInDate)}
+                        </AppText>
+                      </View>
                     ) : null}
                     {moveInStage.completedAt ? (
-                      <AppText variant="caption" color="#1E40AF">
-                        Completed at: {String(moveInStage.completedAt)}
-                      </AppText>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <AppText variant="caption" color={colors.muted}>Completed At</AppText>
+                        <AppText variant="caption" color={colors.ink} style={{ fontWeight: '700' }}>
+                          {formatTimelineTimestamp(String(moveInStage.completedAt))}
+                        </AppText>
+                      </View>
                     ) : null}
                     {moveInStage.handoverNotes ? (
-                      <AppText variant="caption" color="#1E40AF">
-                        Handover notes: {String(moveInStage.handoverNotes)}
-                      </AppText>
+                      <View
+                        style={{
+                          marginTop: 2,
+                          paddingTop: 6,
+                          borderTopWidth: 1,
+                          borderTopColor: '#F1F5F9',
+                          gap: 2,
+                        }}>
+                        <AppText variant="caption" color={colors.muted} style={{ fontSize: 11 }}>
+                          Handover Notes
+                        </AppText>
+                        <AppText variant="caption" color={colors.body} style={{ lineHeight: 17 }}>
+                          {String(moveInStage.handoverNotes)}
+                        </AppText>
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
+
                 {Array.isArray(moveInStage.blockedReasons) && moveInStage.blockedReasons.length > 0 ? (
-                  <View style={{ marginTop: 6 }}>
+                  <View style={{ gap: 2 }}>
                     {(moveInStage.blockedReasons as string[]).map((reason, idx) => (
-                      <AppText key={idx} variant="caption" color="#B42318" style={{ marginTop: 2 }}>
+                      <AppText key={idx} variant="caption" color="#B42318">
                         • {reason}
                       </AppText>
                     ))}
                   </View>
                 ) : null}
               </View>
-            ) : null}
+              );
+            })() : null}
             {errors.onboarding ? (
               <View style={styles.errorBox}>
                 <AppText variant="caption" color={colors.error}>{errors.onboarding}</AppText>
@@ -4650,8 +4848,8 @@ export function MyTenancyScreen() {
                                 ) : null}
                               </View>
                               {effectiveStatus ? (
-                                <View style={[styles.statusBadge, badgeStyle, { borderWidth: 1 }]}>
-                                  <AppText variant="caption" style={[styles.statusText, { color: badgeTextColor }]}>
+                                <View style={[styles.statusBadge, badgeStyle, { borderWidth: 1, flexShrink: 0 }]}>
+                                  <AppText variant="caption" numberOfLines={1} style={[styles.statusText, { color: badgeTextColor }]}>
                                     {humanizeKey(effectiveStatus)}
                                   </AppText>
                                 </View>
@@ -4746,187 +4944,229 @@ export function MyTenancyScreen() {
                             ) : null}
 
                             {/* Contextual Actions Based on Agreement Lifecycle */}
-                            {effectiveStatus === 'AVAILABLE_TO_USER' ? (
-                              <>
-                                <Button
-                                  label="Download original agreement PDF"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label={selectedAgreementFile ? `Selected: ${selectedAgreementFile.name}` : 'Choose signed agreement (PDF, PNG, JPG)'}
-                                  variant="outline"
+                            {(() => {
+                              const renderAgreementPicker = (promptLabel: string) => (
+                                <Pressable
+                                  style={[
+                                    styles.pickFile,
+                                    {
+                                      marginBottom: 0,
+                                      backgroundColor: selectedAgreementFile ? '#FDF2F2' : '#F8FAFC',
+                                      borderColor: selectedAgreementFile ? '#940106' : colors.border,
+                                    },
+                                  ]}
                                   onPress={() => handlePickAgreementFile(agreementId)}
                                   disabled={busy || !!agreementActionId}
-                                />
-                                {selectedAgreementFile ? (
+                                  accessibilityRole="button"
+                                  accessibilityLabel={selectedAgreementFile ? `Selected ${selectedAgreementFile.name}` : promptLabel}>
+                                  <View
+                                    style={[
+                                      styles.pickIcon,
+                                      selectedAgreementFile && { backgroundColor: '#940106' },
+                                    ]}>
+                                    <Icon
+                                      name={selectedAgreementFile ? 'check' : 'fileText'}
+                                      size={20}
+                                      color={selectedAgreementFile ? '#FFFFFF' : colors.primary}
+                                    />
+                                  </View>
+                                  <View style={styles.pickText}>
+                                    <AppText variant="label" color={colors.ink} numberOfLines={1}>
+                                      {selectedAgreementFile ? selectedAgreementFile.name : promptLabel}
+                                    </AppText>
+                                    <AppText variant="caption" color={selectedAgreementFile ? '#940106' : colors.muted}>
+                                      {selectedAgreementFile
+                                        ? 'File ready · Tap to change'
+                                        : 'PDF, PNG, or JPG · max 10 MB'}
+                                    </AppText>
+                                  </View>
+                                  <Icon name="chevronRight" size={18} color={selectedAgreementFile ? '#940106' : colors.primary} />
+                                </Pressable>
+                              );
+
+                              if (effectiveStatus === 'AVAILABLE_TO_USER') {
+                                return (
+                                  <>
+                                    <Button
+                                      label="Download original agreement PDF"
+                                      variant="secondary"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                    {renderAgreementPicker('Choose signed agreement')}
+                                    {selectedAgreementFile ? (
+                                      <Button
+                                        label="Upload signed agreement"
+                                        variant="primary"
+                                        onPress={() => handleAgreementFileAction(agreementId, 'upload')}
+                                        loading={busy}
+                                        disabled={!!agreementActionId}
+                                      />
+                                    ) : null}
+                                  </>
+                                );
+                              }
+                              if (effectiveStatus === 'USER_DRAFT') {
+                                return (
+                                  <>
+                                    <Button
+                                      label="Submit agreement for review"
+                                      variant="primary"
+                                      onPress={() => handleSubmitAgreement(agreementId, 'submit')}
+                                      loading={busy}
+                                      disabled={!!agreementActionId}
+                                    />
+                                    <Button
+                                      label="Download my uploaded copy"
+                                      variant="secondary"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                    {renderAgreementPicker('Choose replacement signed file')}
+                                    {selectedAgreementFile ? (
+                                      <Button
+                                        label="Update draft upload"
+                                        variant="primary"
+                                        onPress={() => handleAgreementFileAction(agreementId, 'upload')}
+                                        loading={busy}
+                                        disabled={!!agreementActionId}
+                                      />
+                                    ) : null}
+                                  </>
+                                );
+                              }
+                              if (effectiveStatus === 'SUBMITTED') {
+                                return (
+                                  <>
+                                    <Button
+                                      label="Download submitted agreement"
+                                      variant="secondary"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                    <Button
+                                      label="Download original agreement"
+                                      variant="ghost"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                  </>
+                                );
+                              }
+                              if (effectiveStatus === 'CORRECTION_REQUIRED') {
+                                return (
+                                  <>
+                                    {renderAgreementPicker('Choose corrected signed agreement')}
+                                    {selectedAgreementFile ? (
+                                      <Button
+                                        label="Submit corrected agreement"
+                                        variant="primary"
+                                        onPress={() => handleAgreementFileAction(agreementId, 'edit')}
+                                        loading={busy}
+                                        disabled={!!agreementActionId}
+                                      />
+                                    ) : null}
+                                    <Button
+                                      label="Download original agreement"
+                                      variant="secondary"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                    <Button
+                                      label="Download my uploaded copy"
+                                      variant="ghost"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                  </>
+                                );
+                              }
+                              if (effectiveStatus === 'VERIFIED') {
+                                return (
+                                  <>
+                                    <Button
+                                      label="Acknowledge agreement"
+                                      variant="primary"
+                                      onPress={() => confirmAcknowledgeAgreement(agreementId)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId}
+                                    />
+                                    <Button
+                                      label="Download verified copy"
+                                      variant="secondary"
+                                      onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                      loading={busy}
+                                      disabled={!!agreementActionId && !busy}
+                                    />
+                                  </>
+                                );
+                              }
+                              if (effectiveStatus === 'ACKNOWLEDGED' || effectiveStatus === 'ARCHIVED') {
+                                return (
                                   <Button
-                                    label="Upload signed agreement"
-                                    onPress={() => handleAgreementFileAction(agreementId, 'upload')}
+                                    label="Download executed agreement"
+                                    variant="secondary"
+                                    onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                    loading={busy}
+                                    disabled={!!agreementActionId && !busy}
+                                  />
+                                );
+                              }
+                              return (
+                                <>
+                                  <Button
+                                    label="Download original agreement"
+                                    variant="secondary"
+                                    onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
+                                    loading={busy}
+                                    disabled={!!agreementActionId && !busy}
+                                  />
+                                  <Button
+                                    label="Download my uploaded copy"
+                                    variant="ghost"
+                                    onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                    loading={busy}
+                                    disabled={!!agreementActionId && !busy}
+                                  />
+                                  {renderAgreementPicker('Choose signed agreement')}
+                                  {selectedAgreementFile ? (
+                                    <Button
+                                      label="Upload signed agreement"
+                                      variant="primary"
+                                      onPress={() => handleAgreementFileAction(agreementId, 'upload')}
+                                      loading={busy}
+                                      disabled={!!agreementActionId}
+                                    />
+                                  ) : null}
+                                  <Button
+                                    label="Submit agreement"
+                                    variant="primary"
+                                    onPress={() => handleSubmitAgreement(agreementId, 'submit')}
                                     loading={busy}
                                     disabled={!!agreementActionId}
                                   />
-                                ) : null}
-                              </>
-                            ) : effectiveStatus === 'USER_DRAFT' ? (
-                              <>
-                                <Button
-                                  label="Submit agreement for review"
-                                  onPress={() => handleSubmitAgreement(agreementId, 'submit')}
-                                  loading={busy}
-                                  disabled={!!agreementActionId}
-                                />
-                                <Button
-                                  label="Download my uploaded copy"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label={selectedAgreementFile ? `Selected: ${selectedAgreementFile.name}` : 'Choose replacement file (PDF, PNG, JPG)'}
-                                  variant="outline"
-                                  onPress={() => handlePickAgreementFile(agreementId)}
-                                  disabled={busy || !!agreementActionId}
-                                />
-                                {selectedAgreementFile ? (
                                   <Button
-                                    label="Update draft upload"
+                                    label="Download my uploaded agreement"
+                                    variant="ghost"
+                                    onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
+                                    loading={busy}
+                                    disabled={!!agreementActionId && !busy}
+                                  />
+                                  <Button
+                                    label="Acknowledge agreement"
                                     variant="outline"
-                                    onPress={() => handleAgreementFileAction(agreementId, 'upload')}
-                                    loading={busy}
+                                    onPress={() => confirmAcknowledgeAgreement(agreementId)}
                                     disabled={!!agreementActionId}
                                   />
-                                ) : null}
-                              </>
-                            ) : effectiveStatus === 'SUBMITTED' ? (
-                              <>
-                                <Button
-                                  label="Download submitted agreement"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label="Download original agreement"
-                                  variant="ghost"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                              </>
-                            ) : effectiveStatus === 'CORRECTION_REQUIRED' ? (
-                              <>
-                                <Button
-                                  label={selectedAgreementFile ? `Selected: ${selectedAgreementFile.name}` : 'Choose corrected signed agreement (PDF, PNG, JPG)'}
-                                  variant="outline"
-                                  onPress={() => handlePickAgreementFile(agreementId)}
-                                  disabled={busy || !!agreementActionId}
-                                />
-                                {selectedAgreementFile ? (
-                                  <Button
-                                    label="Submit corrected agreement"
-                                    onPress={() => handleAgreementFileAction(agreementId, 'edit')}
-                                    loading={busy}
-                                    disabled={!!agreementActionId}
-                                  />
-                                ) : null}
-                                <Button
-                                  label="Download original agreement"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label="Download my uploaded copy"
-                                  variant="ghost"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                              </>
-                            ) : effectiveStatus === 'VERIFIED' ? (
-                              <>
-                                <Button
-                                  label="Acknowledge agreement"
-                                  onPress={() => confirmAcknowledgeAgreement(agreementId)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId}
-                                />
-                                <Button
-                                  label="Download verified copy"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                              </>
-                            ) : effectiveStatus === 'ACKNOWLEDGED' || effectiveStatus === 'ARCHIVED' ? (
-                              <>
-                                <Button
-                                  label="Download executed agreement"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                              </>
-                            ) : (
-                              <>
-                                <Button
-                                  label="Download original agreement"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'original', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label="Download my uploaded copy"
-                                  variant="ghost"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label={selectedAgreementFile ? `Selected: ${selectedAgreementFile.name}` : 'Choose signed agreement (PDF, PNG, JPG)'}
-                                  variant="outline"
-                                  onPress={() => handlePickAgreementFile(agreementId)}
-                                  disabled={busy || !!agreementActionId}
-                                />
-                                {selectedAgreementFile ? (
-                                  <Button
-                                    label="Upload signed agreement"
-                                    onPress={() => handleAgreementFileAction(agreementId, 'upload')}
-                                    loading={busy}
-                                    disabled={!!agreementActionId}
-                                  />
-                                ) : null}
-                                <Button
-                                  label="Submit agreement"
-                                  variant="secondary"
-                                  onPress={() => handleSubmitAgreement(agreementId, 'submit')}
-                                  loading={busy}
-                                  disabled={!!agreementActionId}
-                                />
-                                <Button
-                                  label="Download my uploaded agreement"
-                                  variant="outline"
-                                  onPress={() => handleDownloadAgreement(agreementId, 'uploaded', record)}
-                                  loading={busy}
-                                  disabled={!!agreementActionId && !busy}
-                                />
-                                <Button
-                                  label="Acknowledge agreement"
-                                  variant="outline"
-                                  onPress={() => confirmAcknowledgeAgreement(agreementId)}
-                                  disabled={!!agreementActionId}
-                                />
-                              </>
-                            )}
+                                </>
+                              );
+                            })()}
                           </View>
                         );
                       })}
@@ -6299,21 +6539,37 @@ const styles = StyleSheet.create({
   fieldRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 6,
+    alignItems: 'flex-start',
+    paddingVertical: 7,
+    gap: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#F1F5F9',
+  },
+  fieldRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 3,
+    paddingVertical: 8,
   },
   fieldLabel: {
     fontWeight: '600',
     color: colors.muted,
-    flex: 1,
-    marginRight: spacing.sm,
+    flexShrink: 0,
+  },
+  fieldLabelStacked: {
+    marginRight: 0,
   },
   fieldValue: {
     fontWeight: '700',
     color: colors.ink,
     textAlign: 'right',
+    flex: 1,
+    flexShrink: 1,
+  },
+  fieldValueStacked: {
+    textAlign: 'left',
+    lineHeight: 19,
+    flex: 0,
   },
   stepsWrap: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md, marginTop: spacing.lg },
   handoverSection: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md, marginTop: spacing.md },

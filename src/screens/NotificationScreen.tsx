@@ -171,6 +171,35 @@ export function NotificationScreen() {
       headerTitleStyle: { color: '#FFFFFF', fontWeight: '800' },
       statusBarBackgroundColor: BRAND_NAVY,
       statusBarStyle: 'light',
+      headerBackVisible: false,
+      headerLeft: () => (
+        <Pressable
+          onPress={() => {
+            if (nav.canGoBack()) {
+              nav.goBack();
+            } else {
+              nav.navigate('Tabs', { screen: 'DashboardTab' });
+            }
+          }}
+          hitSlop={8}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 2,
+            backgroundColor: 'rgba(255, 255, 255, 0.14)',
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 999,
+            marginRight: 10,
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back">
+          <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+          <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+            Back
+          </AppText>
+        </Pressable>
+      ),
       headerRight: () => (
         <Pressable
           onPress={handleMarkAllRead}
@@ -366,8 +395,8 @@ export function NotificationScreen() {
       ?? notification.actionUrl?.match(/applications?\/(\d+)/i)?.[1];
     const appIdFromRef =
       referenceType.includes('APPLICATION') &&
-      notification.referenceId != null &&
-      /^\d+$/.test(String(notification.referenceId))
+        notification.referenceId != null &&
+        /^\d+$/.test(String(notification.referenceId))
         ? String(notification.referenceId)
         : undefined;
     const targetApplicationId = appIdFromUrl || appIdFromRef;
@@ -396,9 +425,9 @@ export function NotificationScreen() {
     ) {
       nav.navigate('MyTenancy', { section: 'APPLICATION', applicationId: targetApplicationId, preferLatest: true });
     } else if (action === '/rent' || action === '/rent/properties') {
-      nav.navigate('Tabs', { screen: 'LeaseTab' });
+      nav.navigate('RentListings');
     } else if (action === '/lease' || action === '/lease/properties') {
-      nav.navigate('Tabs', { screen: 'LeaseTab' });
+      nav.navigate('LeaseListings');
     } else if (action === '/my-visits' || type.includes('VISIT')) {
       nav.navigate('MyVisits');
     } else if (action === '/owner/properties' || action === '/my-listings') {

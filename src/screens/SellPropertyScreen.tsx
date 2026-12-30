@@ -123,7 +123,13 @@ export function SellPropertyScreen() {
   return (
     <Screen keyboardAware>
       <View style={styles.header}>
-        <AppText variant="h1" color={colors.primary}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandDot} />
+          <AppText variant="caption" color={colors.primary} style={styles.brandSubtitle}>
+            SELLER DESK
+          </AppText>
+        </View>
+        <AppText variant="h2" color={colors.primary} style={styles.headerTitle}>
           List Your Property
         </AppText>
         <AppText variant="body" color={colors.muted} style={styles.subTitle}>
@@ -321,6 +327,26 @@ const styles = StyleSheet.create({
   hGap: { width: spacing.md },
   row: { flexDirection: 'row' },
   header: { marginBottom: spacing.lg },
+  headerTitle: {
+    fontWeight: '900',
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  brandDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radius.pill,
+    backgroundColor: '#940106',
+  },
+  brandSubtitle: {
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    fontSize: 10,
+  },
   subTitle: { marginTop: spacing.xs },
   formCard: { marginBottom: spacing.xxl },
   sectionTitle: { marginTop: spacing.md, marginBottom: spacing.md },

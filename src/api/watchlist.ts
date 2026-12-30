@@ -17,6 +17,9 @@ export interface WatchlistItem {
   areaSqft?: number | null;
   noOfBedrooms?: number | null;
   noOfBathrooms?: number | null;
+  furnishingType?: string;
+  city?: string;
+  mediaCount?: number;
   amenities?: unknown;
   isPremium?: boolean;
   imageUrl?: string;
@@ -352,17 +355,51 @@ function toWatchlistItem(record: DataRecord, listingMap?: Map<string, RentProper
     || (metadata?.title && metadata.title !== 'Property' ? metadata.title : '')
     || `Property #${idStr}`;
 
-  const price = getNumber(property, ['monthlyRent', 'leaseAmount', 'rentAmount', 'price'])
-    || (typeof matchedListing?.monthlyRent === 'number' ? matchedListing.monthlyRent : 0)
-    || (typeof (matchedListing as unknown as Record<string, unknown>)?.leaseAmount === 'number' ? (matchedListing as unknown as Record<string, unknown>).leaseAmount as number : 0)
+  const matchedRecord = (matchedListing as unknown as Record<string, unknown> | undefined) ?? {};
+  const price = getNumber(property, [
+    ...(listingType === 'LEASE'
+      ? ['leaseAmount', 'depositAmount', 'securityDeposit', 'monthlyRent', 'rentAmount', 'price']
+      : ['monthlyRent', 'depositAmount', 'securityDeposit', 'leaseAmount', 'rentAmount', 'price']),
+  ])
+    || (listingType === 'LEASE'
+      ? getNumber(matchedRecord, ['leaseAmount', 'depositAmount', 'securityDeposit', 'monthlyRent'])
+      : getNumber(matchedRecord, ['monthlyRent', 'depositAmount', 'securityDeposit', 'leaseAmount']))
     || metadata?.price
     || 0;
 
-  const location = getString(property, ['location', 'address', 'area', 'city'], '')
+  const propertyAreaCity = [
+    getString(property, ['area'], ''),
+    getString(property, ['city'], ''),
+  ].filter(Boolean).join(', ');
+  const matchedAreaCity = [
+    typeof matchedListing?.area === 'string' ? matchedListing.area : '',
+    typeof matchedListing?.city === 'string' ? matchedListing.city : '',
+  ].filter(Boolean).join(', ');
+
+  const location = getString(property, ['location', 'address'], '')
+    || propertyAreaCity
     || parseLocation(matchedListing?.location)
+    || matchedAreaCity
     || (typeof matchedListing?.city === 'string' ? matchedListing.city : '')
     || metadata?.location
     || '';
+
+  const city = getString(property, ['city'], '')
+    || (typeof matchedListing?.city === 'string' ? matchedListing.city : '')
+    || metadata?.city
+    || '';
+
+  const furnishingType = getString(property, ['furnishingType', 'furnishing'], '')
+    || (typeof matchedListing?.furnishingType === 'string' ? matchedListing.furnishingType : '')
+    || metadata?.furnishingType
+    || '';
+
+  const rawMediaList = Array.isArray(property.media) && property.media.length > 0
+    ? property.media
+    : Array.isArray(matchedListing?.media) && matchedListing.media.length > 0
+      ? matchedListing.media
+      : [];
+  const mediaCount = rawMediaList.length || metadata?.mediaCount || 0;
 
   const propertyType = getString(property, ['propertyCategory', 'category'], '')
     || (typeof matchedListing?.propertyType === 'string' ? matchedListing.propertyType : '')
@@ -411,6 +448,9 @@ function toWatchlistItem(record: DataRecord, listingMap?: Map<string, RentProper
     areaSqft,
     noOfBedrooms,
     noOfBathrooms,
+    furnishingType: furnishingType || undefined,
+    city: city || undefined,
+    mediaCount: mediaCount || undefined,
     amenities,
     isPremium,
     imageUrl: resolvedImage || '',
@@ -553,10 +593,32 @@ async function loadCurrentUser(force = false): Promise<void> {
             || item.title;
         }
         if (!item.price) {
-          item.price = (match.listingType === 'LEASE' ? match.leaseAmount : match.monthlyRent) || 0;
+          const m = match as unknown as Record<string, unknown>;
+          item.price = (match.listingType === 'LEASE'
+            ? getNumber(m, ['leaseAmount', 'depositAmount', 'securityDeposit', 'monthlyRent'])
+            : getNumber(m, ['monthlyRent', 'depositAmount', 'securityDeposit', 'leaseAmount'])) || 0;
         }
-        if (!item.location) {
-          item.location = parseLocation(match.location) || match.city || '';
+        const matchAreaCity = [match.area, match.city].filter(Boolean).join(', ');
+        if (!item.location || (matchAreaCity && !item.location.includes(',') && matchAreaCity.includes(','))) {
+          item.location = parseLocation(match.location) || matchAreaCity || match.city || item.location || '';
+        }
+        if (!item.city && match.city) {
+          item.city = match.city;
+        }
+        if (!item.furnishingType && match.furnishingType) {
+          item.furnishingType = match.furnishingType;
+        }
+        if (!item.areaSqft && match.areaSqft) {
+          item.areaSqft = match.areaSqft;
+        }
+        if (!item.bedroomType && match.bedroomType) {
+          item.bedroomType = match.bedroomType;
+        }
+        if (!item.propertyType && match.propertyType) {
+          item.propertyType = match.propertyType;
+        }
+        if (!item.mediaCount && Array.isArray(match.media) && match.media.length > 0) {
+          item.mediaCount = match.media.length;
         }
       } else if (!item.imageUrl || (!item.imageUrl.startsWith('http') && !item.imageUrl.startsWith('https'))) {
         item.imageUrl = resolveMediaUrl(item.imageUrl) || '';
