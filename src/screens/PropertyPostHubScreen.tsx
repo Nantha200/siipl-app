@@ -85,14 +85,8 @@ export function PropertyPostHubScreen() {
               <View style={styles.authPromptIconCircle}>
                 <Icon name="check" size={18} color={colors.primary} />
               </View>
-              <View style={styles.authPromptCol}>
-                <AppText variant="label" color={colors.ink}>
-                  Listing as a Customer
-                </AppText>
-                <AppText variant="caption" color={colors.muted}>
-                  You can submit a property for lease. Our team will verify ownership before publishing.
-                </AppText>
-              </View>
+
+
             </View>
           </Card>
         ) : (
