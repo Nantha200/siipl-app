@@ -104,6 +104,7 @@ import {
   type IconName,
 } from '../components';
 import { useAsync } from '../hooks/useAsync';
+import { useInviteEligibility } from '../hooks/useInviteEligibility';
 import { sessionStore } from '../api/auth';
 import { ApiError } from '../api/errors';
 import { colors, spacing } from '../theme';
@@ -2852,6 +2853,18 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
   const [interestInviteTypeMenuOpen, setInterestInviteTypeMenuOpen] = useState(false);
   const [interestInviteSaving, setInterestInviteSaving] = useState(false);
   const [interestInviteError, setInterestInviteError] = useState<string | null>(null);
+  const [interestInviteRecordId, setInterestInviteRecordId] = useState<string>('');
+  const [invitedInterestIds, setInvitedInterestIds] = useState<Record<string, boolean>>({});
+  const { canInvite: canInviteLead, refreshInvites } = useInviteEligibility(
+    module?.name === 'AdminInterests' && canAccessModule && (isAdmin || currentRole === 'COMPANY_REAL_ESTATE_AGENT'),
+  );
+  const [interestAgentFilter, setInterestAgentFilter] = useState<string>('ALL');
+  const [interestAgentFilterMenuOpen, setInterestAgentFilterMenuOpen] = useState(false);
+  const [interestStatusFilterMenuOpen, setInterestStatusFilterMenuOpen] = useState(false);
+  const [interestCreatedFrom, setInterestCreatedFrom] = useState<string>('');
+  const [interestCreatedTo, setInterestCreatedTo] = useState<string>('');
+  const [interestDatePickerField, setInterestDatePickerField] = useState<'from' | 'to' | null>(null);
+  const [interestCalendarMonth, setInterestCalendarMonth] = useState<Date>(() => new Date());
 
   const openInterestInviteModal = (record: AdminRecord) => {
     const info = getInterestDetails(record, interestStaffList);
@@ -2867,6 +2880,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
     setInterestInviteEmail(info.customerEmail ?? '');
     setInterestInvitePropType(rawType === 'RENT' ? 'RENT' : 'LEASE');
     setInterestInvitePropId(info.propertyId ?? '');
+    setInterestInviteRecordId(String(getRecordId(record) ?? ''));
     setInterestInviteVisitId('');
     setInterestInviteTypeMenuOpen(false);
     setInterestInviteError(null);
@@ -2890,10 +2904,18 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         ...(interestInviteVisitId.trim() ? { propertyVisitBookingId: interestInviteVisitId.trim() } : {}),
         invitationSource: 'ADMIN_EXISTING_USER',
       });
+      if (interestInviteRecordId) {
+        setInvitedInterestIds(prev => ({ ...prev, [interestInviteRecordId]: true }));
+      }
+      refreshInvites();
       setInterestInviteOpen(false);
       Alert.alert('Invitation Sent', `Tenant application invitation sent to ${interestInviteName.trim()}.`);
     } catch (err) {
-      setInterestInviteError(err instanceof Error ? err.message : 'Unable to send tenant invitation.');
+      const msg = err instanceof Error ? err.message : 'Unable to send tenant invitation.';
+      if (/already\s+active|already\s+invited|already\s+exists/i.test(msg) && interestInviteRecordId) {
+        setInvitedInterestIds(prev => ({ ...prev, [interestInviteRecordId]: true }));
+      }
+      setInterestInviteError(msg);
     } finally {
       setInterestInviteSaving(false);
     }
@@ -2908,7 +2930,8 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
         if (!active) return;
         const staffRecords = toAdminRecords(list).filter(item => {
           const enabled = item.enabled !== false && item.active !== false;
-          return enabled;
+          const r = normalizeUserRole(String(item.role ?? item.userRole ?? ''));
+          return enabled && r === 'COMPANY_REAL_ESTATE_AGENT';
         });
         setInterestStaffList(staffRecords);
       })
@@ -8103,32 +8126,372 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                         })}
                       </ScrollView>
 
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          {(['ALL', 'LEASE'] as const).map(typeOpt => {
-                            const active = interestTypeFilter === typeOpt;
-                            return (
-                              <Pressable
-                                key={typeOpt}
-                                onPress={() => setInterestTypeFilter(typeOpt)}
-                                style={{
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 6,
-                                  borderRadius: 999,
-                                  backgroundColor: active ? '#7F1D1D' : '#FFFFFF',
-                                  borderWidth: 1,
-                                  borderColor: active ? '#7F1D1D' : '#CBD5E1',
-                                }}
-                              >
-                                <AppText variant="caption" color={active ? '#FFFFFF' : colors.body} style={{ fontWeight: '700' }}>
-                                  {typeOpt === 'ALL' ? 'All Types' : 'Lease'}
-                                </AppText>
-                              </Pressable>
-                            );
-                          })}
-                          {interestStatusFilter !== 'ALL' ? (
+                      {/* Assigned Agent Dropdown Filter */}
+                      <View style={{ marginTop: 2 }}>
+                        <AppText variant="caption" color={colors.muted} style={{ marginBottom: 4, fontWeight: '600' }}>
+                          Assigned Agent
+                        </AppText>
+                        <Pressable
+                          onPress={() => setInterestAgentFilterMenuOpen(open => !open)}
+                          accessibilityRole="button"
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            borderWidth: 1,
+                            borderColor: interestAgentFilterMenuOpen ? '#940106' : '#CBD5E1',
+                            borderRadius: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            backgroundColor: '#FFFFFF',
+                          }}>
+                          <AppText variant="caption" color={colors.ink} style={{ fontWeight: '600' }}>
+                            {interestAgentFilter === 'ALL'
+                              ? 'All Agents'
+                              : (() => {
+                                  const match = interestStaffList.find(
+                                    agent => String(getRecordId(agent) ?? agent.id ?? '') === interestAgentFilter,
+                                  );
+                                  return match
+                                    ? String(match.fullName ?? match.name ?? match.email ?? `Agent #${interestAgentFilter}`)
+                                    : 'All Agents';
+                                })()}
+                          </AppText>
+                          <Icon name={interestAgentFilterMenuOpen ? 'chevronUp' : 'chevronDown'} size={16} color={colors.muted} />
+                        </Pressable>
+                        {interestAgentFilterMenuOpen ? (
+                          <View
+                            style={{
+                              marginTop: 4,
+                              borderWidth: 1,
+                              borderColor: '#CBD5E1',
+                              borderRadius: 8,
+                              backgroundColor: '#FFFFFF',
+                              overflow: 'hidden',
+                            }}>
                             <Pressable
-                              onPress={() => setInterestStatusFilter('ALL')}
+                              onPress={() => {
+                                setInterestAgentFilter('ALL');
+                                setInterestAgentFilterMenuOpen(false);
+                              }}
+                              style={{
+                                paddingHorizontal: 12,
+                                paddingVertical: 10,
+                                backgroundColor: interestAgentFilter === 'ALL' ? '#FEF2F2' : '#FFFFFF',
+                                borderBottomWidth: interestStaffList.length > 0 ? 1 : 0,
+                                borderBottomColor: '#F1F5F9',
+                              }}>
+                              <AppText
+                                variant="caption"
+                                color={interestAgentFilter === 'ALL' ? '#940106' : colors.ink}
+                                style={{ fontWeight: interestAgentFilter === 'ALL' ? '700' : '500' }}>
+                                All Agents
+                              </AppText>
+                            </Pressable>
+                            {interestStaffList.map((agent, idx) => {
+                              const aid = String(getRecordId(agent) ?? agent.id ?? '');
+                              const aname = String(agent.fullName ?? agent.name ?? agent.email ?? `Agent #${aid}`);
+                              const active = interestAgentFilter === aid;
+                              return (
+                                <Pressable
+                                  key={aid}
+                                  onPress={() => {
+                                    setInterestAgentFilter(aid);
+                                    setInterestAgentFilterMenuOpen(false);
+                                  }}
+                                  style={{
+                                    paddingHorizontal: 12,
+                                    paddingVertical: 10,
+                                    backgroundColor: active ? '#FEF2F2' : '#FFFFFF',
+                                    borderBottomWidth: idx < interestStaffList.length - 1 ? 1 : 0,
+                                    borderBottomColor: '#F1F5F9',
+                                  }}>
+                                  <AppText
+                                    variant="caption"
+                                    color={active ? '#940106' : colors.ink}
+                                    style={{ fontWeight: active ? '700' : '500' }}>
+                                    {aname}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+                      </View>
+
+                      {/* Inquiry Status Dropdown Filter */}
+                      <View style={{ marginTop: 4 }}>
+                        <AppText variant="caption" color={colors.muted} style={{ marginBottom: 4, fontWeight: '600' }}>
+                          Inquiry Status
+                        </AppText>
+                        <Pressable
+                          onPress={() => setInterestStatusFilterMenuOpen(open => !open)}
+                          accessibilityRole="button"
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            borderWidth: 1,
+                            borderColor: interestStatusFilterMenuOpen ? '#940106' : '#CBD5E1',
+                            borderRadius: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            backgroundColor: '#FFFFFF',
+                          }}>
+                          <AppText variant="caption" color={colors.ink} style={{ fontWeight: '600' }}>
+                            {interestStatusFilter === 'ALL'
+                              ? 'All Statuses'
+                              : String(interestStatusFilter).replace(/_/g, ' ')}
+                          </AppText>
+                          <Icon name={interestStatusFilterMenuOpen ? 'chevronUp' : 'chevronDown'} size={16} color={colors.muted} />
+                        </Pressable>
+                        {interestStatusFilterMenuOpen ? (
+                          <View
+                            style={{
+                              marginTop: 4,
+                              borderWidth: 1,
+                              borderColor: '#CBD5E1',
+                              borderRadius: 8,
+                              backgroundColor: '#FFFFFF',
+                              overflow: 'hidden',
+                            }}>
+                            {([
+                              { key: 'ALL', label: 'All Statuses' },
+                              { key: 'OPEN', label: 'Open' },
+                              { key: 'REFOLLOWUP', label: 'Re-follow-up' },
+                              { key: 'CONVERTED', label: 'Converted' },
+                              { key: 'CLOSED_DROPPED', label: 'Closed / Dropped' },
+                              { key: 'TODAY', label: 'Today' },
+                            ] as const).map((opt, idx, arr) => {
+                              const active = interestStatusFilter === opt.key;
+                              return (
+                                <Pressable
+                                  key={opt.key}
+                                  onPress={() => {
+                                    setInterestStatusFilter(opt.key);
+                                    setInterestStatusFilterMenuOpen(false);
+                                  }}
+                                  style={{
+                                    paddingHorizontal: 12,
+                                    paddingVertical: 10,
+                                    backgroundColor: active ? '#FEF2F2' : '#FFFFFF',
+                                    borderBottomWidth: idx < arr.length - 1 ? 1 : 0,
+                                    borderBottomColor: '#F1F5F9',
+                                  }}>
+                                  <AppText
+                                    variant="caption"
+                                    color={active ? '#940106' : colors.ink}
+                                    style={{ fontWeight: active ? '700' : '500' }}>
+                                    {opt.label}
+                                  </AppText>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+                      </View>
+
+                      {/* Created From / Created To */}
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                        <View style={{ flex: 1 }}>
+                          <AppText variant="caption" color={colors.muted} style={{ marginBottom: 4, fontWeight: '600' }}>
+                            Created From
+                          </AppText>
+                          <Pressable
+                            onPress={() => setInterestDatePickerField('from')}
+                            accessibilityRole="button"
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              borderWidth: 1,
+                              borderColor: '#CBD5E1',
+                              borderRadius: 8,
+                              paddingHorizontal: 10,
+                              paddingVertical: 9,
+                              backgroundColor: '#FFFFFF',
+                            }}>
+                            <AppText
+                              variant="caption"
+                              color={interestCreatedFrom ? colors.ink : colors.muted}
+                              style={{ fontWeight: interestCreatedFrom ? '600' : '400' }}>
+                              {interestCreatedFrom || 'DD-MM-YYYY'}
+                            </AppText>
+                            <Icon name="calendar" size={14} color={colors.muted} />
+                          </Pressable>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <AppText variant="caption" color={colors.muted} style={{ marginBottom: 4, fontWeight: '600' }}>
+                            Created To
+                          </AppText>
+                          <Pressable
+                            onPress={() => setInterestDatePickerField('to')}
+                            accessibilityRole="button"
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              borderWidth: 1,
+                              borderColor: '#CBD5E1',
+                              borderRadius: 8,
+                              paddingHorizontal: 10,
+                              paddingVertical: 9,
+                              backgroundColor: '#FFFFFF',
+                            }}>
+                            <AppText
+                              variant="caption"
+                              color={interestCreatedTo ? colors.ink : colors.muted}
+                              style={{ fontWeight: interestCreatedTo ? '600' : '400' }}>
+                              {interestCreatedTo || 'DD-MM-YYYY'}
+                            </AppText>
+                            <Icon name="calendar" size={14} color={colors.muted} />
+                          </Pressable>
+                        </View>
+                      </View>
+
+                      <Modal
+                        visible={interestDatePickerField !== null}
+                        transparent
+                        animationType="fade"
+                        onRequestClose={() => setInterestDatePickerField(null)}>
+                        <Pressable
+                          onPress={() => setInterestDatePickerField(null)}
+                          style={{
+                            flex: 1,
+                            backgroundColor: 'rgba(15,23,42,0.45)',
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                            padding: 20,
+                          }}>
+                          <Pressable
+                            onPress={e => e.stopPropagation()}
+                            style={{
+                              width: '100%',
+                              maxWidth: 340,
+                              backgroundColor: '#FFFFFF',
+                              borderRadius: 16,
+                              padding: 16,
+                            }}>
+                            {(() => {
+                              const year = interestCalendarMonth.getFullYear();
+                              const month = interestCalendarMonth.getMonth();
+                              const firstDay = new Date(year, month, 1).getDay();
+                              const daysInMonth = new Date(year, month + 1, 0).getDate();
+                              const monthLabel = interestCalendarMonth.toLocaleString('en-US', {
+                                month: 'long',
+                                year: 'numeric',
+                              });
+                              const cells: Array<number | null> = [];
+                              for (let i = 0; i < firstDay; i += 1) cells.push(null);
+                              for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
+                              const activeVal = interestDatePickerField === 'from' ? interestCreatedFrom : interestCreatedTo;
+                              return (
+                                <>
+                                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                                    <Pressable
+                                      onPress={() => setInterestCalendarMonth(new Date(year, month - 1, 1))}
+                                      style={{ padding: 6 }}>
+                                      <Icon name="chevronLeft" size={18} color={colors.ink} />
+                                    </Pressable>
+                                    <AppText variant="label" color={colors.ink} style={{ fontWeight: '700' }}>
+                                      {monthLabel}
+                                    </AppText>
+                                    <Pressable
+                                      onPress={() => setInterestCalendarMonth(new Date(year, month + 1, 1))}
+                                      style={{ padding: 6 }}>
+                                      <Icon name="chevronRight" size={18} color={colors.ink} />
+                                    </Pressable>
+                                  </View>
+                                  <View style={{ flexDirection: 'row', marginBottom: 6 }}>
+                                    {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(w => (
+                                      <AppText
+                                        key={w}
+                                        variant="caption"
+                                        color={colors.muted}
+                                        align="center"
+                                        style={{ flex: 1, fontWeight: '700' }}>
+                                        {w}
+                                      </AppText>
+                                    ))}
+                                  </View>
+                                  <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                                    {cells.map((day, idx) => {
+                                      if (day === null) {
+                                        return <View key={`empty-${idx}`} style={{ width: '14.28%', height: 38 }} />;
+                                      }
+                                      const dd = String(day).padStart(2, '0');
+                                      const mm = String(month + 1).padStart(2, '0');
+                                      const formatted = `${dd}-${mm}-${year}`;
+                                      const isSelected = activeVal === formatted;
+                                      return (
+                                        <Pressable
+                                          key={formatted}
+                                          onPress={() => {
+                                            if (interestDatePickerField === 'from') {
+                                              setInterestCreatedFrom(formatted);
+                                            } else {
+                                              setInterestCreatedTo(formatted);
+                                            }
+                                            setInterestDatePickerField(null);
+                                          }}
+                                          style={{
+                                            width: '14.28%',
+                                            height: 38,
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            borderRadius: 19,
+                                            backgroundColor: isSelected ? '#940106' : 'transparent',
+                                          }}>
+                                          <AppText
+                                            variant="caption"
+                                            color={isSelected ? '#FFFFFF' : colors.ink}
+                                            style={{ fontWeight: isSelected ? '700' : '500' }}>
+                                            {day}
+                                          </AppText>
+                                        </Pressable>
+                                      );
+                                    })}
+                                  </View>
+                                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 }}>
+                                    <Button
+                                      label="Clear"
+                                      variant="outline"
+                                      fullWidth={false}
+                                      style={{ paddingVertical: 6, paddingHorizontal: 14 }}
+                                      onPress={() => {
+                                        if (interestDatePickerField === 'from') {
+                                          setInterestCreatedFrom('');
+                                        } else {
+                                          setInterestCreatedTo('');
+                                        }
+                                        setInterestDatePickerField(null);
+                                      }}
+                                    />
+                                    <Button
+                                      label="Close"
+                                      variant="secondary"
+                                      fullWidth={false}
+                                      style={{ paddingVertical: 6, paddingHorizontal: 14 }}
+                                      onPress={() => setInterestDatePickerField(null)}
+                                    />
+                                  </View>
+                                </>
+                              );
+                            })()}
+                          </Pressable>
+                        </Pressable>
+                      </Modal>
+
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {(interestStatusFilter !== 'ALL' || interestAgentFilter !== 'ALL' || (interestCreatedFrom || '').trim() || (interestCreatedTo || '').trim()) ? (
+                            <Pressable
+                              onPress={() => {
+                                setInterestStatusFilter('ALL');
+                                setInterestAgentFilter('ALL');
+                                setInterestCreatedFrom('');
+                                setInterestCreatedTo('');
+                              }}
                               style={{
                                 paddingHorizontal: 10,
                                 paddingVertical: 6,
@@ -8137,7 +8500,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                               }}
                             >
                               <AppText variant="caption" color={colors.ink} style={{ fontWeight: '600' }}>
-                                Clear status ×
+                                Clear filters ×
                               </AppText>
                             </Pressable>
                           ) : null}
@@ -9696,16 +10059,45 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                               onPress={() => openAction(record, 'assignStaff')}
                             />
                           ) : null}
-                          {isAdmin ? (
-                            <Button
-                              label="Invite"
-                              variant="outline"
-                              fullWidth={false}
-                              style={{ paddingVertical: 6, paddingHorizontal: 10, borderColor: '#CBD5E1', backgroundColor: '#FFFFFF' }}
-                              textColor="#0F172A"
-                              onPress={() => openInterestInviteModal(record)}
-                            />
-                          ) : null}
+                          {(isAdmin || currentRole === 'COMPANY_REAL_ESTATE_AGENT') ? (() => {
+                            const rawType = String(
+                              record.listingType ??
+                              record.purpose ??
+                              (record.property && typeof record.property === 'object'
+                                ? (record.property as AdminRecord).listingType ?? (record.property as AdminRecord).purpose
+                                : ''),
+                            ).trim().toUpperCase();
+                            const isInvited = Boolean(
+                              !canInviteLead({
+                                propertyId: info.propertyId,
+                                propertyType: rawType,
+                                email: info.customerEmail,
+                                phone: info.customerPhone,
+                              }) ||
+                              invitedInterestIds[String(recordId)] ||
+                              record.invited ||
+                              record.invitationSent ||
+                              record.invitationId ||
+                              record.invitedAt ||
+                              String(info.status || '').toUpperCase() === 'INVITED',
+                            );
+                            return (
+                              <Button
+                                label={isInvited ? 'Invited' : 'Invite'}
+                                variant="outline"
+                                fullWidth={false}
+                                disabled={isInvited}
+                                style={{
+                                  paddingVertical: 6,
+                                  paddingHorizontal: 10,
+                                  borderColor: isInvited ? '#E2E8F0' : '#CBD5E1',
+                                  backgroundColor: isInvited ? '#F1F5F9' : '#FFFFFF',
+                                }}
+                                textColor={isInvited ? '#94A3B8' : '#0F172A'}
+                                onPress={() => openInterestInviteModal(record)}
+                              />
+                            );
+                          })() : null}
                           <Button
                             label={historyLoading && expandedHistoryId === String(recordId)
                               ? 'Loading…'
