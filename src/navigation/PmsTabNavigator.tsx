@@ -251,21 +251,14 @@ function AdminMoreTab() {
     .toUpperCase();
 
   return (
-    <Screen
-      keyboardAware
-      padded={false}
-      contentContainerStyle={{
-        paddingBottom: Math.max(insets.bottom + 96, 150),
-        backgroundColor: '#F5F7FB',
-      }}
-    >
-      <View style={[styles.moreHeaderBanner, { paddingTop: Math.max(insets.top + 8, 22) }]}>
+    <View style={{ flex: 1, backgroundColor: '#F5F7FB' }}>
+      <View style={[styles.moreHeaderBanner, { paddingTop: Math.max(insets.top, 28) + 8 }]}>
         <View style={styles.moreHeaderWrap}>
           <View style={styles.moreHeaderIcon}>
             <Icon name="menu" size={19} color="#FFFFFF" />
           </View>
           <View style={styles.moreHeaderCopy}>
-            <AppText variant="caption" color="#F3DCDC" style={styles.moreHeaderEyebrow}>
+            <AppText variant="caption" color="#CBD5E1" style={styles.moreHeaderEyebrow}>
               ADMIN CONSOLE
             </AppText>
             <AppText
@@ -278,6 +271,15 @@ function AdminMoreTab() {
           </View>
         </View>
       </View>
+
+      <Screen
+        keyboardAware
+        padded={false}
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom + 96, 150),
+          backgroundColor: '#F5F7FB',
+        }}
+      >
 
       <View style={styles.moreBodyWrap}>
       {/* Admin Profile Overview Card */}
@@ -443,6 +445,7 @@ function AdminMoreTab() {
       </Card>
       </View>
     </Screen>
+    </View>
   );
 }
 
@@ -1174,7 +1177,7 @@ export function PmsTabNavigator({ route }: { route: { name?: string } }) {
 
 const styles = StyleSheet.create({
   moreHeaderBanner: {
-    backgroundColor: pmsAdminColors.primary,
+    backgroundColor: '#17365D',
     paddingHorizontal: spacing.md,
     paddingBottom: spacing.md,
     borderBottomLeftRadius: 22,

@@ -163,9 +163,14 @@ export async function getMyNotifications(
 }
 
 function isPmsNotificationRole(): boolean {
-  const role = sessionStore.getUser()?.role?.toUpperCase();
+  const role = String(sessionStore.getUser()?.role ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/^ROLE_/, '');
   return (
     role === 'ADMIN' ||
+    role === 'SUPER_ADMIN' ||
+    role === 'SUPERADMIN' ||
     role === 'PMS_ADMIN' ||
     role === 'STAFF' ||
     role === 'COMPANY_FIELD_OFFICER' ||

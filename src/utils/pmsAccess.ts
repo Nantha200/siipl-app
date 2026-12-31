@@ -16,10 +16,11 @@ export const COMPANY_PROPERTY_ROLES: readonly CompanyPropertyRole[] = [
 ] as const;
 
 export function cleanRole(raw: string | null | undefined): string {
-  return String(raw ?? '')
+  const cleaned = String(raw ?? '')
     .trim()
     .toUpperCase()
     .replace(/^ROLE_/, '');
+  return cleaned === 'SUPERADMIN' ? 'SUPER_ADMIN' : cleaned;
 }
 
 export function normalizeUserRole(
@@ -95,20 +96,20 @@ export function getPropertyCapabilities(
 
   return {
     canView: isAdmin || isAgent || isFo || isCompliance || isStaff,
-    canCreate: isAdmin || isAgent || isFo,
-    canEdit: isAdmin || isAgent || isFo,
+    canCreate: isAdmin || isAgent,
+    canEdit: isAdmin || isAgent,
     canDelete: isAdmin || isAgent,
     canSubmitForVerification: isAdmin || isAgent,
     canVerify: isAdmin || isFo,
     canRequestChanges: isAdmin || isFo,
-    canApprove: isAdmin || isFo,
-    canPublish: isAdmin || isFo,
-    canReject: isAdmin || isFo,
+    canApprove: isAdmin || isCompliance,
+    canPublish: isAdmin || isCompliance,
+    canReject: isAdmin || isFo || isCompliance,
     canMoveToPending: isAdmin,
     canResubmit: isAgent,
     canToggleOccupancy: isAdmin || isAgent || isFo,
     canViewReviewHistory: isAdmin || isAgent || isFo || isCompliance,
-    canViewGlobalReviewTracker: isCompliance,
+    canViewGlobalReviewTracker: isAdmin || isCompliance,
   };
 }
 
@@ -149,14 +150,15 @@ export function getPropertyInterestCapabilities(
 ): PropertyInterestCapabilities {
   const r = cleanRole(role);
   const isStrictAdmin = r === 'ADMIN';
-  const isStaffOperator = r === 'STAFF' || r === 'PMS_ADMIN';
+  const isAgent = r === 'COMPANY_REAL_ESTATE_AGENT';
+  const isStaffOperator = r === 'STAFF' || r === 'PMS_ADMIN' || isAgent;
 
   return {
-    canViewAllInterests: isStrictAdmin,
-    canViewMyFollowups: isStaffOperator,
+    canViewAllInterests: isStrictAdmin || isAgent || r === 'PMS_ADMIN',
+    canViewMyFollowups: isStrictAdmin || isStaffOperator,
     canAssignStaff: isStrictAdmin,
-    canAddFollowup: isStaffOperator,
-    canViewHistory: isStaffOperator,
+    canAddFollowup: isStrictAdmin || isStaffOperator,
+    canViewHistory: isStrictAdmin || isStaffOperator,
     canInvite: isStrictAdmin || r === 'PMS_ADMIN',
     canVisit: isStrictAdmin || isStaffOperator,
   };
@@ -268,7 +270,7 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
         subtitle: 'Upcoming and recent property visits',
         screen: 'AdminVisits',
         icon: 'calendar',
-        roles: ['ADMIN', 'PMS_ADMIN', 'STAFF', 'COMPANY_REAL_ESTATE_AGENT'],
+        roles: ['ADMIN', 'PMS_ADMIN', 'STAFF', 'COMPANY_REAL_ESTATE_AGENT', 'COMPANY_COMPLIANCE_OFFICER'],
       },
     ],
   },
@@ -290,7 +292,7 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
         subtitle: 'Staff accounts and access permissions',
         screen: 'AdminStaff',
         icon: 'users',
-        roles: ['ADMIN', 'PMS_ADMIN', 'COMPANY_FIELD_OFFICER'],
+        roles: ['ADMIN'],
       },
       {
         id: 'testimonials-reviews',
@@ -298,7 +300,7 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
         subtitle: 'Customer testimonials & viewing tracker',
         screen: 'AdminTestimonials',
         icon: 'star',
-        roles: ['ADMIN', 'PMS_ADMIN'],
+        roles: ['ADMIN', 'PMS_ADMIN', 'COMPANY_COMPLIANCE_OFFICER'],
       },
       {
         id: 'viewing-tracker',
@@ -306,7 +308,7 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
         subtitle: 'Review customer viewing, search, and visit activity',
         screen: 'AdminCustomerViewingTracker',
         icon: 'eye',
-        roles: ['ADMIN', 'PMS_ADMIN'],
+        roles: ['ADMIN', 'PMS_ADMIN', 'STAFF', 'COMPANY_FIELD_OFFICER', 'COMPANY_COMPLIANCE_OFFICER'],
       },
     ],
   },
@@ -361,6 +363,7 @@ const AGENT_ALLOWED_SCREENS = new Set<string>([
   'AdminLeaseEnquiries',
   'AdminVisits',
   'AdminAgreements',
+  'AdminSettings',
 ]);
 
 const FIELD_OFFICER_ALLOWED_SCREENS = new Set<string>([
@@ -370,14 +373,19 @@ const FIELD_OFFICER_ALLOWED_SCREENS = new Set<string>([
   'AdminRent',
   'AdminLease',
   'AdminPropertyReviewTracker',
-  'AdminStaff',
+  'AdminCustomerViewingTracker',
   'AdminAgreements',
+  'AdminSettings',
 ]);
 
 const COMPLIANCE_ALLOWED_SCREENS = new Set<string>([
   'AdminProperties',
   'AdminPropertyReviewTracker',
   'AdminAgreements',
+  'AdminTestimonials',
+  'AdminCustomerViewingTracker',
+  'AdminVisits',
+  'AdminSettings',
 ]);
 
 const STAFF_ALLOWED_SCREENS = new Set<string>([
@@ -396,6 +404,8 @@ const STAFF_ALLOWED_SCREENS = new Set<string>([
   'AdminAgreements',
   'AdminPayments',
   'AdminMoveIn',
+  'AdminCustomerViewingTracker',
+  'AdminSettings',
 ]);
 
 export function canAccessAdminScreen(
@@ -437,7 +447,17 @@ export function isScreenReadOnly(
   const r = cleanRole(role);
   const name = String(screenName);
 
-  if (r === 'COMPANY_COMPLIANCE_OFFICER' && name === 'AdminAgreements') {
+  if (
+    r === 'COMPANY_COMPLIANCE_OFFICER' &&
+    (name === 'AdminAgreements' ||
+      name === 'AdminTestimonials' ||
+      name === 'AdminCustomerViewingTracker' ||
+      name === 'AdminVisits')
+  ) {
+    return true;
+  }
+
+  if (r === 'COMPANY_FIELD_OFFICER' && name === 'AdminCustomerViewingTracker') {
     return true;
   }
 

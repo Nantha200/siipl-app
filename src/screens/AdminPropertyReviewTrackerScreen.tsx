@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -9,964 +9,735 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useFocusEffect, useRoute, type RouteProp } from '@react-navigation/native';
-import {
-  approveAndPublishProperty,
-  getAwaitingPropertyVerification,
-  getPropertyReviewHistory,
-  reviewPropertyMedia,
-  submitPropertyReview,
-  type MediaReviewAction,
-  type PropertyMediaReviewInput,
-  type PropertyReviewHistoryEntry,
-  type PropertyReviewMedia,
-  type PropertyReviewRecord,
-  type ReviewPropertyType,
-} from '../api/propertyReview';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { apiGet } from '../api/client';
 import { getPmsAdminRecords } from '../api/pmsAdmin';
 import { sessionStore } from '../api/auth';
-import { toApiError } from '../api/errors';
-import {
-  AppText,
-  Button,
-  Card,
-  EmptyView,
-  Icon,
-  Screen,
-} from '../components';
-import { PropertyMediaSlide } from '../components/PropertyMediaSlide';
+import { AppText, Icon } from '../components';
 import { RoleGuard } from '../components/RoleGuard';
 import { canAccessAdminScreen, normalizeUserRole } from '../utils/pmsAccess';
-import { pmsAdminColors } from '../theme/pmsAdminColors';
-import type { RootStackParamList } from '../types/navigation';
-import { getCoverImageMedia, isVideoMedia, resolveMediaUrl } from '../utils/media';
 
-type ReviewTab = 'QUEUE' | 'PUBLISH';
-type PropertyRoute = RouteProp<RootStackParamList, 'AdminPropertyReviewTracker'>;
-
-const colors = {
-  text: '#172B4D',
-  muted: '#718096',
-  border: '#E5EAF1',
-  background: '#F5F7FB',
-  green: '#940106',
-  greenBg: '#FDF2F2',
-  amber: '#A86505',
-  amberBg: '#FFF5E3',
-  red: '#C92A36',
-  redBg: '#FFF0F0',
-  blueBg: '#EDF4FF',
+type HistoryEvent = {
+  id?: string | number;
+  propertyId?: string | number;
+  property_id?: string | number;
+  rentPropertyId?: string | number;
+  mediaId?: string | number;
+  action?: string;
+  eventType?: string;
+  status?: string;
+  newStatus?: string;
+  note?: string;
+  remarks?: string;
+  description?: string;
+  comments?: string;
+  actionBy?: string;
+  officerName?: string;
+  reviewedBy?: string;
+  officerEmail?: string;
+  role?: string;
+  createdAt?: string;
+  actionAt?: string;
+  reviewedAt?: string;
+  updatedAt?: string;
 };
 
-function recordType(record: PropertyReviewRecord): ReviewPropertyType | undefined {
-  const values = [record.propertyType, record.listingType, record.type, record.purpose]
-    .map(value => String(value ?? '').trim().toUpperCase());
-  return values.find((value): value is ReviewPropertyType =>
-    value === 'RENT' || value === 'LEASE',
-  );
+type TrackerPropertyRow = {
+  key: string;
+  propertyId: string;
+  propertyType: 'RENT' | 'LEASE' | 'PROPERTY';
+  title: string;
+  location: string;
+  status: string;
+  officers: string[];
+  events: HistoryEvent[];
+  totalDurationMs: number | null;
+};
+
+function toArray(payload: unknown): any[] {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    if (Array.isArray(rec.data)) return rec.data;
+    if (Array.isArray(rec.content)) return rec.content;
+    if (Array.isArray(rec.items)) return rec.items;
+    if (Array.isArray(rec.history)) return rec.history;
+  }
+  return [];
 }
 
-function recordId(record: PropertyReviewRecord): string {
-  const value = record.propertyId ?? record.id;
-  return value === null || value === undefined ? '' : String(value);
+function getEventTime(event: HistoryEvent): number {
+  const raw = event.createdAt ?? event.actionAt ?? event.reviewedAt ?? event.updatedAt ?? '';
+  const ts = raw ? new Date(raw).getTime() : NaN;
+  return Number.isFinite(ts) ? ts : 0;
 }
 
-function recordTitle(record: PropertyReviewRecord): string {
-  const value = record.title ?? record.propertyTitle ?? record.name ?? record.aboutProperty;
-  return typeof value === 'string' && value.trim() ? value.trim() : 'Property listing';
+function getEventOfficer(event: HistoryEvent): string {
+  const raw = event.actionBy ?? event.officerEmail ?? event.officerName ?? event.reviewedBy ?? '';
+  return String(raw).trim();
 }
 
-function recordLocation(record: PropertyReviewRecord): string {
-  return [
-    record.area,
-    record.city,
-    record.location,
-    record.pincode ? `PIN ${String(record.pincode)}` : undefined,
-  ]
-    .filter((value): value is string | number => typeof value === 'string' || typeof value === 'number')
-    .map(String)
-    .filter(Boolean)
-    .join(', ');
+function formatDuration(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms)) return 'No history recorded';
+  if (ms < 60_000) return 'Less than 1m';
+  const totalMinutes = Math.floor(ms / 60_000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes}m`);
+  return parts.join(' ');
 }
 
-function recordMedia(record: PropertyReviewRecord): PropertyReviewMedia[] {
-  const items = record.media ?? record.propertyMedia ?? record.images;
-  return Array.isArray(items)
-    ? items.filter((item): item is PropertyReviewMedia => Boolean(item && typeof item === 'object'))
-    : [];
+function formatTimestamp(raw?: string): string {
+  if (!raw) return '—';
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return String(raw);
+  return date.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
-function mediaId(media: PropertyReviewMedia): string {
-  const value = media.mediaId ?? media.id;
-  return value === null || value === undefined ? '' : String(value);
-}
-
-function mediaUri(media: PropertyReviewMedia): string {
-  return resolveMediaUrl(
-    media.fileUrl ?? media.mediaUrl ?? media.url ?? media.path ?? media.filePath,
-  );
-}
-
-function isVerified(record: PropertyReviewRecord): boolean {
-  return [record.verified, record.verificationStatus].some(
-    value => value === true || ['true', 'verified'].includes(String(value ?? '').trim().toLowerCase()),
-  );
-}
-
-function isPublished(record: PropertyReviewRecord): boolean {
-  const status = String(record.publicationStatus ?? record.status ?? '').toUpperCase();
-  return record.published === true || status === 'PUBLISHED';
-}
-
-function statusOf(record: PropertyReviewRecord): string {
-  return String(record.approvalStatus ?? record.status ?? 'PENDING').toUpperCase();
-}
-
-function historyText(entry: PropertyReviewHistoryEntry): string {
-  const date = entry.createdAt ? new Date(entry.createdAt) : null;
-  const dateText =
-    date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : 'Date unavailable';
-  return [
-    String(entry.actionType ?? 'Review updated').replace(/_/g, ' '),
-    entry.actionBy,
-    dateText,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+function getStatusColors(status: string): { bg: string; text: string } {
+  const s = status.toUpperCase();
+  if (s === 'PUBLISHED' || s === 'APPROVED' || s === 'VERIFIED') {
+    return { bg: '#DCFCE7', text: '#15803D' };
+  }
+  if (s.includes('REJECT') || s.includes('CHANGE')) {
+    return { bg: '#FEE2E2', text: '#B91C1C' };
+  }
+  if (s === 'PENDING') {
+    return { bg: '#FEF3C7', text: '#B45309' };
+  }
+  if (s.includes('SUBMITTED')) {
+    return { bg: '#F1F5F9', text: '#334155' };
+  }
+  return { bg: '#F1F5F9', text: '#475569' };
 }
 
 export function AdminPropertyReviewTrackerScreen() {
+  const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
+  const role = normalizeUserRole(sessionStore.getUser()?.role);
+
+  const [rows, setRows] = useState<TrackerPropertyRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [selectedRow, setSelectedRow] = useState<TrackerPropertyRow | null>(null);
+
+  const loadData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      const [historyRes, rentRes, leaseRes] = await Promise.allSettled([
+        apiGet<unknown>('/admin/property-review-history'),
+        getPmsAdminRecords('rent'),
+        getPmsAdminRecords('lease'),
+      ]);
+
+      const historyList: HistoryEvent[] =
+        historyRes.status === 'fulfilled' ? toArray(historyRes.value) : [];
+
+      const eventsByProp = new Map<string, HistoryEvent[]>();
+      historyList.forEach(ev => {
+        const pid = String(ev.propertyId ?? ev.property_id ?? ev.rentPropertyId ?? '').trim();
+        if (!pid) return;
+        const arr = eventsByProp.get(pid) ?? [];
+        arr.push(ev);
+        eventsByProp.set(pid, arr);
+      });
+
+      const merged = new Map<string, TrackerPropertyRow>();
+
+      const addProperties = (list: any[], type: 'RENT' | 'LEASE') => {
+        list.forEach(prop => {
+          const pid = String(prop?.propertyId ?? prop?.id ?? '').trim();
+          if (!pid) return;
+          const evs = (eventsByProp.get(pid) ?? [])
+            .slice()
+            .sort((a, b) => getEventTime(a) - getEventTime(b));
+          const officers = Array.from(
+            new Set(evs.map(getEventOfficer).filter(Boolean)),
+          );
+          let totalDurationMs: number | null = null;
+          if (evs.length >= 2) {
+            const first = getEventTime(evs[0]);
+            const last = getEventTime(evs[evs.length - 1]);
+            if (first > 0 && last >= first) totalDurationMs = last - first;
+          } else if (evs.length === 1) {
+            totalDurationMs = 0;
+          }
+          const location = [prop?.area, prop?.city].filter(Boolean).join(', ');
+          const rawStatus = String(
+            prop?.publicationStatus ?? prop?.verificationStatus ?? prop?.status ?? 'PENDING',
+          )
+            .replace(/_/g, ' ')
+            .toUpperCase();
+          merged.set(`${type}-${pid}`, {
+            key: `${type}-${pid}`,
+            propertyId: pid,
+            propertyType: type,
+            title: String(prop?.propertyTitle ?? prop?.title ?? prop?.name ?? `Property #${pid}`),
+            location,
+            status: rawStatus,
+            officers,
+            events: evs,
+            totalDurationMs,
+          });
+        });
+      };
+
+      if (rentRes.status === 'fulfilled') addProperties(toArray(rentRes.value), 'RENT');
+      if (leaseRes.status === 'fulfilled') addProperties(toArray(leaseRes.value), 'LEASE');
+
+      eventsByProp.forEach((evs, pid) => {
+        const exists = Array.from(merged.values()).some(r => r.propertyId === pid);
+        if (!exists) {
+          const sorted = evs.slice().sort((a, b) => getEventTime(a) - getEventTime(b));
+          const officers = Array.from(new Set(sorted.map(getEventOfficer).filter(Boolean)));
+          let totalDurationMs: number | null = null;
+          if (sorted.length >= 2) {
+            const first = getEventTime(sorted[0]);
+            const last = getEventTime(sorted[sorted.length - 1]);
+            if (first > 0 && last >= first) totalDurationMs = last - first;
+          } else if (sorted.length === 1) {
+            totalDurationMs = 0;
+          }
+          const lastEv = sorted[sorted.length - 1];
+          merged.set(`PROPERTY-${pid}`, {
+            key: `PROPERTY-${pid}`,
+            propertyId: pid,
+            propertyType: 'PROPERTY',
+            title: `Property #${pid}`,
+            location: '',
+            status: String(lastEv?.newStatus ?? lastEv?.status ?? 'PENDING').replace(/_/g, ' ').toUpperCase(),
+            officers,
+            events: sorted,
+            totalDurationMs,
+          });
+        }
+      });
+
+      const sortedRows = Array.from(merged.values()).sort(
+        (a, b) => Number(b.propertyId || 0) - Number(a.propertyId || 0),
+      );
+      setRows(sortedRows);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load property review tracker.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData(false);
+    }, [loadData]),
+  );
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      r =>
+        r.propertyId.toLowerCase().includes(q) ||
+        r.title.toLowerCase().includes(q) ||
+        r.location.toLowerCase().includes(q) ||
+        r.officers.some(o => o.toLowerCase().includes(q)),
+    );
+  }, [rows, search]);
+
   return (
-    <RoleGuard screenName="AdminPropertyReviewTracker">
-      <AdminPropertyReviewTrackerContent />
+    <RoleGuard
+      allowed={canAccessAdminScreen(role, 'AdminPropertyReviewTracker')}
+      title="Access Restricted"
+      message="You do not have permission to view the Property Review Tracker.">
+      <View style={styles.container}>
+        {/* Top Website-Style Header */}
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => navigation.goBack()}
+            style={styles.backLink}
+            accessibilityRole="button">
+            <Icon name="chevronLeft" size={16} color="#475569" />
+            <AppText variant="caption" color="#475569" style={{ fontWeight: '600' }}>
+              Back to Properties
+            </AppText>
+          </Pressable>
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <AppText variant="h2" color="#0F172A" style={{ fontWeight: '800' }}>
+                Properties
+              </AppText>
+              <AppText variant="caption" color="#64748B" style={{ marginTop: 2 }}>
+                Property-wise officer activity, status and total review duration
+              </AppText>
+            </View>
+            <Pressable
+              onPress={() => loadData(true)}
+              style={styles.refreshBtn}
+              accessibilityRole="button">
+              <Icon name="refresh" size={14} color="#0F172A" />
+              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
+                Refresh
+              </AppText>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Search & Count */}
+        <View style={styles.searchSection}>
+          <View style={styles.searchBox}>
+            <Icon name="search" size={16} color="#94A3B8" />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search property ID or name"
+              placeholderTextColor="#94A3B8"
+              style={styles.searchInput}
+            />
+          </View>
+          <AppText variant="caption" color="#475569" style={{ marginTop: 8 }}>
+            Total Properties:{' '}
+            <AppText variant="caption" color="#0F172A" style={{ fontWeight: '800' }}>
+              {filteredRows.length}
+            </AppText>
+          </AppText>
+        </View>
+
+        {loading ? (
+          <View style={styles.centered}>
+            <ActivityIndicator size="large" color="#2563EB" />
+            <AppText variant="caption" color="#64748B" style={{ marginTop: 10 }}>
+              Loading property review history…
+            </AppText>
+          </View>
+        ) : error ? (
+          <View style={styles.centered}>
+            <AppText variant="body" color="#B91C1C" align="center">
+              {error}
+            </AppText>
+            <Pressable onPress={() => loadData(false)} style={[styles.refreshBtn, { marginTop: 12 }]}>
+              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
+                Retry
+              </AppText>
+            </Pressable>
+          </View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={{
+              padding: 16,
+              paddingBottom: insets.bottom + 24,
+              gap: 12,
+            }}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor="#2563EB" />
+            }>
+            {filteredRows.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <AppText variant="body" color="#64748B">
+                  No matching properties found.
+                </AppText>
+              </View>
+            ) : (
+              filteredRows.map((row, index) => {
+                const badge = getStatusColors(row.status);
+                const durationLabel = formatDuration(row.totalDurationMs);
+                return (
+                  <View key={row.key} style={styles.card}>
+                    <View style={styles.cardTopRow}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                        <AppText variant="caption" color="#94A3B8" style={{ fontWeight: '700' }}>
+                          {index + 1}.
+                        </AppText>
+                        <AppText variant="label" color="#0F172A" style={{ fontWeight: '800' }}>
+                          #{row.propertyId}
+                        </AppText>
+                      </View>
+                      <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
+                        <AppText
+                          variant="caption"
+                          color={badge.text}
+                          style={{ fontSize: 10, fontWeight: '800' }}>
+                          {row.status}
+                        </AppText>
+                      </View>
+                    </View>
+
+                    <AppText variant="body" color="#0F172A" style={{ fontWeight: '700', marginTop: 6 }}>
+                      {row.title}
+                    </AppText>
+                    {row.location ? (
+                      <AppText variant="caption" color="#64748B" style={{ marginTop: 2 }}>
+                        {row.location}
+                      </AppText>
+                    ) : null}
+
+                    <View style={styles.metaBlock}>
+                      <AppText variant="caption" color="#94A3B8" style={styles.metaLabel}>
+                        OFFICERS INVOLVED
+                      </AppText>
+                      <AppText variant="caption" color={row.officers.length ? '#334155' : '#94A3B8'}>
+                        {row.officers.length > 0 ? row.officers.join(', ') : 'Not recorded'}
+                      </AppText>
+                    </View>
+
+                    <View style={styles.cardFooter}>
+                      <View style={styles.durationPill}>
+                        <Icon name="clock" size={12} color="#1D4ED8" />
+                        <AppText variant="caption" color="#1D4ED8" style={{ fontWeight: '700', fontSize: 11 }}>
+                          {durationLabel}
+                        </AppText>
+                      </View>
+                      <Pressable
+                        onPress={() => setSelectedRow(row)}
+                        style={styles.viewHistoryBtn}
+                        accessibilityRole="button">
+                        <Icon name="eye" size={13} color="#FFFFFF" />
+                        <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700' }}>
+                          View History
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+            <View
+              style={{
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1,
+                borderColor: '#FDE68A',
+                borderRadius: 10,
+                padding: 12,
+                marginTop: 4,
+              }}>
+              <AppText variant="caption" color="#92400E" style={{ fontSize: 11.5, lineHeight: 17 }}>
+                Note: Total duration and days between actions are calculated from recorded review timestamps. They do not represent actual officer working hours.
+              </AppText>
+            </View>
+          </ScrollView>
+        )}
+
+        {/* Review History Timeline Modal */}
+        <Modal
+          visible={selectedRow !== null}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setSelectedRow(null)}>
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalSheet, { paddingBottom: insets.bottom + 12 }]}>
+              <View style={styles.modalHeader}>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="h3" color="#0F172A" style={{ fontWeight: '800' }}>
+                    Property Review History
+                  </AppText>
+                  <AppText variant="caption" color="#64748B">
+                    {selectedRow?.title} · Property #{selectedRow?.propertyId}
+                  </AppText>
+                </View>
+                <Pressable onPress={() => setSelectedRow(null)} style={{ padding: 6 }}>
+                  <Icon name="x" size={20} color="#475569" />
+                </Pressable>
+              </View>
+
+              {(() => {
+                const allEvents = selectedRow?.events ?? [];
+                const propertyEvents = allEvents.filter(ev => ev.mediaId === undefined || ev.mediaId === null || String(ev.mediaId).trim() === '');
+                const mediaGroups = new Map<string, HistoryEvent[]>();
+                allEvents.forEach(ev => {
+                  if (ev.mediaId === undefined || ev.mediaId === null || String(ev.mediaId).trim() === '') return;
+                  const mid = String(ev.mediaId).trim();
+                  const arr = mediaGroups.get(mid) ?? [];
+                  arr.push(ev);
+                  mediaGroups.set(mid, arr);
+                });
+                const renderEventRow = (ev: HistoryEvent, idx: number, list: HistoryEvent[], accentColor: string) => {
+                  const prevTime = idx > 0 ? getEventTime(list[idx - 1]) : 0;
+                  const currTime = getEventTime(ev);
+                  const stepMs = idx > 0 && prevTime > 0 && currTime >= prevTime ? currTime - prevTime : null;
+                  const officer = getEventOfficer(ev) || 'System';
+                  const note = ev.note ?? ev.remarks ?? ev.description ?? ev.comments;
+                  const title = String(ev.action ?? ev.eventType ?? ev.newStatus ?? ev.status ?? 'Updated')
+                    .replace(/_/g, ' ');
+                  return (
+                    <View key={`${ev.id ?? idx}`} style={[styles.timelineItem, { borderLeftColor: accentColor }]}>
+                      <View style={styles.timelineHeader}>
+                        <AppText variant="label" color="#0F172A" style={{ fontWeight: '700', flex: 1 }}>
+                          {title}
+                        </AppText>
+                        {stepMs !== null ? (
+                          <AppText variant="caption" color={accentColor} style={{ fontSize: 10, fontWeight: '700' }}>
+                            +{formatDuration(stepMs)}
+                          </AppText>
+                        ) : null}
+                      </View>
+                      <AppText variant="caption" color="#64748B" style={{ marginTop: 2 }}>
+                        {formatTimestamp(ev.createdAt ?? ev.actionAt ?? ev.reviewedAt ?? ev.updatedAt)}
+                      </AppText>
+                      <AppText variant="caption" color="#334155" style={{ marginTop: 4, fontWeight: '600' }}>
+                        {officer}
+                        {ev.role ? ` (${ev.role})` : ''}
+                      </AppText>
+                      {note ? (
+                        <AppText variant="caption" color="#475569" style={{ marginTop: 4 }}>
+                          {String(note)}
+                        </AppText>
+                      ) : null}
+                    </View>
+                  );
+                };
+
+                return (
+                  <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+                    {/* 3 Summary Metric Cards */}
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <View style={{ flex: 1, backgroundColor: '#EFF6FF', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#BFDBFE' }}>
+                        <AppText variant="caption" color="#64748B" style={{ fontSize: 10 }}>
+                          Property review duration
+                        </AppText>
+                        <AppText variant="label" color="#1D4ED8" style={{ fontWeight: '800', marginTop: 2 }}>
+                          {formatDuration(selectedRow?.totalDurationMs ?? null)}
+                        </AppText>
+                      </View>
+                      <View style={{ flex: 1, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                        <AppText variant="caption" color="#64748B" style={{ fontSize: 10 }}>
+                          Officers involved
+                        </AppText>
+                        <AppText variant="label" color="#0F172A" style={{ fontWeight: '800', marginTop: 2 }}>
+                          {selectedRow?.officers.length ?? 0}
+                        </AppText>
+                      </View>
+                      <View style={{ flex: 1, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                        <AppText variant="caption" color="#64748B" style={{ fontSize: 10 }}>
+                          Total recorded actions
+                        </AppText>
+                        <AppText variant="label" color="#0F172A" style={{ fontWeight: '800', marginTop: 2 }}>
+                          {allEvents.length}
+                        </AppText>
+                      </View>
+                    </View>
+
+                    {allEvents.length === 0 ? (
+                      <AppText variant="body" color="#64748B" align="center" style={{ paddingVertical: 24 }}>
+                        No review history has been recorded for this property.
+                      </AppText>
+                    ) : (
+                      <>
+                        {/* Section 1: Property Review History */}
+                        <View style={{ gap: 8 }}>
+                          <AppText variant="label" color="#0F172A" style={{ fontWeight: '800' }}>
+                            Property Review History
+                          </AppText>
+                          {propertyEvents.length === 0 ? (
+                            <AppText variant="caption" color="#94A3B8">
+                              No property-level review events recorded.
+                            </AppText>
+                          ) : (
+                            propertyEvents.map((ev, idx) => renderEventRow(ev, idx, propertyEvents, '#2563EB'))
+                          )}
+                        </View>
+
+                        {/* Section 2: Per-Media Review History */}
+                        {Array.from(mediaGroups.entries()).map(([mid, list]) => {
+                          const sorted = list.slice().sort((a, b) => getEventTime(a) - getEventTime(b));
+                          let mediaDur: number | null = null;
+                          if (sorted.length >= 2) {
+                            const f = getEventTime(sorted[0]);
+                            const l = getEventTime(sorted[sorted.length - 1]);
+                            if (f > 0 && l >= f) mediaDur = l - f;
+                          } else if (sorted.length === 1) {
+                            mediaDur = 0;
+                          }
+                          return (
+                            <View key={`media-${mid}`} style={{ gap: 8, marginTop: 4 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                                <AppText variant="label" color="#0F172A" style={{ fontWeight: '800' }}>
+                                  Media #{mid} Review History
+                                </AppText>
+                                <View style={styles.mediaBadge}>
+                                  <AppText variant="caption" color="#7C3AED" style={{ fontSize: 10, fontWeight: '700' }}>
+                                    Media duration: {formatDuration(mediaDur)}
+                                  </AppText>
+                                </View>
+                              </View>
+                              {sorted.map((ev, idx) => renderEventRow(ev, idx, sorted, '#7C3AED'))}
+                            </View>
+                          );
+                        })}
+                      </>
+                    )}
+                  </ScrollView>
+                );
+              })()}
+
+              <View
+                style={{
+                  paddingHorizontal: 16,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: '#E2E8F0',
+                  alignItems: 'flex-end',
+                }}>
+                <Pressable
+                  onPress={() => setSelectedRow(null)}
+                  style={{
+                    paddingHorizontal: 18,
+                    paddingVertical: 9,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: '#CBD5E1',
+                    backgroundColor: '#FFFFFF',
+                  }}>
+                  <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
+                    Close
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      </View>
     </RoleGuard>
   );
 }
 
-function AdminPropertyReviewTrackerContent() {
-  const route = useRoute<PropertyRoute>();
-  const role = normalizeUserRole(sessionStore.getUser());
-  const isAdmin = role === 'ADMIN';
-  const hasReviewAccess = canAccessAdminScreen(role, 'AdminPropertyReviewTracker');
-  const [activeTab, setActiveTab] = useState<ReviewTab>('QUEUE');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | ReviewPropertyType>('ALL');
-  const [queue, setQueue] = useState<PropertyReviewRecord[]>([]);
-  const [publishQueue, setPublishQueue] = useState<PropertyReviewRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [publishError, setPublishError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [noticeIsWarning, setNoticeIsWarning] = useState(false);
-  const [selected, setSelected] = useState<PropertyReviewRecord | null>(null);
-  const [overallNote, setOverallNote] = useState('');
-  const [mediaDecisions, setMediaDecisions] = useState<Record<string, MediaReviewAction>>({});
-  const [mediaNotes, setMediaNotes] = useState<Record<string, string>>({});
-  const [history, setHistory] = useState<PropertyReviewHistoryEntry[]>([]);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [reviewSaving, setReviewSaving] = useState(false);
-  const [mediaSavingId, setMediaSavingId] = useState<string | null>(null);
-  const [reviewError, setReviewError] = useState<string | null>(null);
-  const [publishingId, setPublishingId] = useState<string | null>(null);
-  const handledRouteTarget = useRef<string | null>(null);
-
-  const openRecord = useCallback((record: PropertyReviewRecord) => {
-    setSelected(record);
-    setOverallNote('');
-    setMediaDecisions({});
-    setMediaNotes({});
-    setHistory([]);
-    setHistoryError(null);
-    setReviewError(null);
-  }, []);
-
-  const loadRecords = useCallback(async (quiet = false) => {
-    if (!quiet) {
-      setLoading(true);
-      setRefreshing(true);
-    }
-    setLoadError(null);
-    setPublishError(null);
-
-    try {
-      const records = await getAwaitingPropertyVerification();
-      setQueue(records);
-
-      const targetId = route.params?.propertyId;
-      const targetType = route.params?.propertyType;
-      if (targetId !== undefined) {
-        const targetKey = `${targetType ?? 'ALL'}:${String(targetId)}`;
-        const target = records.find(record =>
-          recordId(record) === String(targetId) &&
-          (!targetType || recordType(record) === targetType),
-        );
-        if (target) {
-          openRecord(target);
-          handledRouteTarget.current = targetKey;
-        } else if (handledRouteTarget.current !== targetKey) {
-          setNotice('This property is no longer awaiting verification. Check its current publication status in the tracker.');
-          setNoticeIsWarning(true);
-          handledRouteTarget.current = targetKey;
-        }
-      }
-    } catch (error) {
-      setLoadError(toApiError(error).message);
-    }
-
-    if (isAdmin) {
-      try {
-        const [rent, lease] = await Promise.all([
-          getPmsAdminRecords<PropertyReviewRecord>('rent'),
-          getPmsAdminRecords<PropertyReviewRecord>('lease'),
-        ]);
-        setPublishQueue([
-          ...rent.map(record => ({ ...record, propertyType: recordType(record) ?? 'RENT' as const })),
-          ...lease.map(record => ({ ...record, propertyType: recordType(record) ?? 'LEASE' as const })),
-        ].filter(record =>
-          isVerified(record) && !isPublished(record) && statusOf(record) !== 'REJECTED',
-        ));
-      } catch (error) {
-        setPublishError(toApiError(error).message);
-      }
-    } else {
-      setPublishQueue([]);
-    }
-
-    if (!quiet) {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isAdmin, openRecord, route.params?.propertyId, route.params?.propertyType]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void loadRecords();
-      return () => {
-        handledRouteTarget.current = null;
-      };
-    }, [loadRecords]),
-  );
-
-  const filteredQueue = useMemo(
-    () => typeFilter === 'ALL'
-      ? queue
-      : queue.filter(record => recordType(record) === typeFilter),
-    [queue, typeFilter],
-  );
-  const filteredPublishQueue = useMemo(
-    () => typeFilter === 'ALL'
-      ? publishQueue
-      : publishQueue.filter(record => recordType(record) === typeFilter),
-    [publishQueue, typeFilter],
-  );
-
-  const loadHistory = async (
-    record: PropertyReviewRecord,
-    itemId?: string,
-  ) => {
-    const type = recordType(record);
-    const id = recordId(record);
-    if (!type || !id) {
-      setHistoryError('Property type or ID is missing; history cannot be loaded.');
-      return;
-    }
-    setHistoryLoading(true);
-    setHistoryError(null);
-    try {
-      const entries = await getPropertyReviewHistory(
-        type,
-        id,
-        itemId || undefined,
-      );
-      setHistory(entries);
-    } catch (error) {
-      setHistoryError(toApiError(error).message);
-      setHistory([]);
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
-  const saveMediaReview = async (media: PropertyReviewMedia) => {
-    if (!selected) return;
-    const type = recordType(selected);
-    const id = recordId(selected);
-    const itemId = mediaId(media);
-    const action = mediaDecisions[itemId];
-    if (!type || !id || !itemId || !action) {
-      setReviewError('Select a media decision and confirm the property and media IDs.');
-      return;
-    }
-
-    setMediaSavingId(itemId);
-    setReviewError(null);
-    try {
-      await reviewPropertyMedia(type, id, itemId, {
-        action,
-        note: mediaNotes[itemId],
-      });
-      setSelected(current => {
-        if (!current) return current;
-        const updatedMedia = recordMedia(current).map(item =>
-          mediaId(item) === itemId
-            ? {
-              ...item,
-              reviewStatus: action,
-              reviewNote: mediaNotes[itemId]?.trim() || '',
-            }
-            : item,
-        );
-        return { ...current, media: updatedMedia };
-      });
-      setMediaDecisions(current => {
-        const next = { ...current };
-        delete next[itemId];
-        return next;
-      });
-      setMediaNotes(current => {
-        const next = { ...current };
-        delete next[itemId];
-        return next;
-      });
-    } catch (error) {
-      setReviewError(toApiError(error).message);
-    } finally {
-      setMediaSavingId(null);
-    }
-  };
-
-  const submitReview = async (action: 'VERIFIED' | 'CHANGE_REQUESTED') => {
-    if (!selected) return;
-    const type = recordType(selected);
-    const id = recordId(selected);
-    if (!type || !id) {
-      setReviewError('This queue item is missing its RENT/LEASE type or property ID.');
-      return;
-    }
-
-    const mediaReviews: PropertyMediaReviewInput[] = recordMedia(selected)
-      .filter(media => mediaDecisions[mediaId(media)] && mediaId(media))
-      .map(media => ({
-        mediaId: mediaId(media),
-        action: mediaDecisions[mediaId(media)],
-        note: mediaNotes[mediaId(media)]?.trim() || undefined,
-      }));
-
-    setReviewSaving(true);
-    setReviewError(null);
-    setNotice(null);
-    try {
-      const result = await submitPropertyReview(type, id, {
-        action,
-        note: overallNote,
-        mediaReviews,
-      });
-      const warning = typeof result.warning === 'string' ? result.warning : null;
-      setSelected(null);
-      setNotice(warning || String(result.message ?? (
-        action === 'VERIFIED'
-          ? 'Property verified. An administrator can now approve and publish it.'
-          : 'Change request sent to the property provider.'
-      )));
-      setNoticeIsWarning(Boolean(warning));
-      await loadRecords(true);
-    } catch (error) {
-      setReviewError(toApiError(error).message);
-    } finally {
-      setReviewSaving(false);
-    }
-  };
-
-  const publishProperty = async (record: PropertyReviewRecord) => {
-    const id = recordId(record);
-    if (!id) {
-      setPublishError('This property does not include an ID required for publication.');
-      return;
-    }
-    setPublishingId(id);
-    setPublishError(null);
-    setNotice(null);
-    setNoticeIsWarning(false);
-    try {
-      const result = await approveAndPublishProperty(id);
-      setNotice(String(result.message ?? 'Property approved and published.'));
-      setNoticeIsWarning(false);
-      await loadRecords(true);
-    } catch (error) {
-      setPublishError(toApiError(error).message);
-    } finally {
-      setPublishingId(null);
-    }
-  };
-
-  if (!hasReviewAccess) {
-    return (
-      <Screen>
-        <Card style={styles.accessCard}>
-          <Icon name="shield" size={28} color={pmsAdminColors.primary} />
-          <AppText variant="h3" color={colors.text}>Reviewer access required</AppText>
-          <AppText color={colors.muted}>
-            Sign in with an administrator or field-officer account to access property reviews.
-          </AppText>
-        </Card>
-      </Screen>
-    );
-  }
-
-  return (
-    <Screen
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => void loadRecords()}
-          tintColor={pmsAdminColors.primary}
-        />
-      }
-    >
-      <View style={styles.summaryRow}>
-        <SummaryCard label="Awaiting review" value={queue.length} />
-        {isAdmin ? <SummaryCard label="Ready to publish" value={publishQueue.length} /> : null}
-      </View>
-
-      <View style={styles.tabRow}>
-        <FilterTab label="Verification queue" active={activeTab === 'QUEUE'} onPress={() => setActiveTab('QUEUE')} />
-        {isAdmin ? (
-          <FilterTab label="Ready to publish" active={activeTab === 'PUBLISH'} onPress={() => setActiveTab('PUBLISH')} />
-        ) : null}
-      </View>
-
-      <View style={styles.filterRow}>
-        {(['ALL', 'RENT', 'LEASE'] as const).map(type => (
-          <FilterTab
-            key={type}
-            label={type === 'ALL' ? 'All listings' : type}
-            active={typeFilter === type}
-            onPress={() => setTypeFilter(type)}
-            compact
-          />
-        ))}
-      </View>
-
-      {notice ? (
-        <View style={[styles.notice, noticeIsWarning && styles.warningNotice]}>
-          <Icon name={noticeIsWarning ? 'alert' : 'check'} size={16} color={noticeIsWarning ? colors.amber : colors.green} />
-          <AppText variant="caption" color={noticeIsWarning ? colors.amber : colors.green} style={styles.noticeText}>
-            {notice}
-          </AppText>
-        </View>
-      ) : null}
-
-      {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={pmsAdminColors.primary} />
-          <AppText variant="caption" color={colors.muted}>Loading property reviews…</AppText>
-        </View>
-      ) : activeTab === 'QUEUE' ? (
-        loadError ? (
-          <ErrorMessage message={loadError} onRetry={() => void loadRecords()} />
-        ) : filteredQueue.length ? (
-          filteredQueue.map((record, index) => (
-            <PropertyCard
-              key={`${recordType(record) ?? 'unknown'}-${recordId(record) || index}`}
-              record={record}
-              actionLabel="Review listing"
-              onPress={() => openRecord(record)}
-            />
-          ))
-        ) : (
-          <EmptyView
-            title="No listings awaiting verification"
-            message="New agent submissions and resubmissions will appear here."
-          />
-        )
-      ) : publishError ? (
-        <ErrorMessage message={publishError} onRetry={() => void loadRecords()} />
-      ) : filteredPublishQueue.length ? (
-        filteredPublishQueue.map((record, index) => (
-          <PropertyCard
-            key={`${recordType(record) ?? 'unknown'}-${recordId(record) || index}`}
-            record={record}
-            actionLabel={publishingId === recordId(record) ? 'Publishing…' : 'Approve & publish'}
-            loading={publishingId === recordId(record)}
-            onPress={() => void publishProperty(record)}
-          />
-        ))
-      ) : (
-        <EmptyView
-          title="No verified listings to publish"
-          message="Verified, unpublished RENT and LEASE properties will appear here for administrators."
-        />
-      )}
-
-      <Modal
-        visible={selected !== null}
-        animationType="slide"
-        onRequestClose={() => setSelected(null)}
-      >
-        {selected ? (
-          <ScrollView
-            style={styles.modal}
-            contentContainerStyle={styles.modalContent}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.modalHeader}>
-              <View style={styles.modalTitleWrap}>
-                <AppText variant="h2" color={colors.text}>{recordTitle(selected)}</AppText>
-                <AppText variant="caption" color={colors.muted}>
-                  {recordType(selected) ?? 'Unknown type'} · Property #{recordId(selected) || '—'}
-                </AppText>
-              </View>
-              <Pressable accessibilityRole="button" onPress={() => setSelected(null)} style={styles.closeButton}>
-                <Icon name="x" size={20} color={colors.text} />
-              </Pressable>
-            </View>
-
-            <Card style={styles.detailCard}>
-              <InfoLine label="Location" value={recordLocation(selected) || 'Not provided'} />
-              <InfoLine label="Provider" value={String(selected.providerName ?? selected.ownerName ?? selected.agentName ?? 'Not provided')} />
-              <InfoLine label="Contact" value={String(selected.providerPhone ?? selected.ownerPhone ?? selected.contactNumber ?? 'Not provided')} />
-              <InfoLine label="Description" value={String(selected.description ?? selected.aboutProperty ?? 'Not provided')} />
-            </Card>
-
-            <View style={styles.sectionHeader}>
-              <AppText variant="h3" color={colors.text}>Property media</AppText>
-              <AppText variant="caption" color={colors.muted}>{recordMedia(selected).length} item(s)</AppText>
-            </View>
-            {recordMedia(selected).length ? recordMedia(selected).map((media, index) => {
-              const id = mediaId(media);
-              const uri = mediaUri(media);
-              const cover = getCoverImageMedia([media]);
-              return (
-                <Card key={id || `media-${index}`} style={styles.mediaCard}>
-                  {uri ? (
-                    <PropertyMediaSlide
-                      uri={uri}
-                      fallbackUri={cover ? mediaUri(cover) : undefined}
-                      isVideo={isVideoMedia(media)}
-                      aspectRatio={16 / 9}
-                      isActive={false}
-                      style={styles.mediaPreview}
-                    />
-                  ) : (
-                    <View style={styles.missingMedia}>
-                      <Icon name="image" size={22} color={colors.muted} />
-                      <AppText variant="caption" color={colors.muted}>Media preview unavailable</AppText>
-                    </View>
-                  )}
-                  <View style={styles.mediaInfo}>
-                    <View style={styles.mediaHeading}>
-                      <AppText variant="label" color={colors.text} numberOfLines={1} style={styles.mediaName}>
-                        {String(media.fileName ?? media.name ?? `Media ${index + 1}`)}
-                      </AppText>
-                      <StatusPill label={String(media.reviewStatus ?? 'NOT REVIEWED').replace(/_/g, ' ')} />
-                    </View>
-                    {id ? (
-                      <>
-                        <View style={styles.decisionRow}>
-                          <DecisionButton
-                            label="Approve photo"
-                            selected={mediaDecisions[id] === 'APPROVED'}
-                            onPress={() => setMediaDecisions(current => ({ ...current, [id]: 'APPROVED' }))}
-                          />
-                          <DecisionButton
-                            label="Request replacement"
-                            selected={mediaDecisions[id] === 'REPLACE_REQUESTED'}
-                            danger
-                            onPress={() => setMediaDecisions(current => ({ ...current, [id]: 'REPLACE_REQUESTED' }))}
-                          />
-                        </View>
-                        {mediaDecisions[id] ? (
-                          <>
-                            <TextInput
-                              value={mediaNotes[id] ?? ''}
-                              onChangeText={value => setMediaNotes(current => ({ ...current, [id]: value }))}
-                              placeholder="Optional feedback for this media"
-                              placeholderTextColor="#8A96A8"
-                              style={styles.input}
-                              multiline
-                            />
-                            <Button
-                              label={mediaSavingId === id ? 'Saving media review…' : 'Save media review'}
-                              variant="outline"
-                              onPress={() => void saveMediaReview(media)}
-                              loading={mediaSavingId === id}
-                              disabled={mediaSavingId !== null || reviewSaving}
-                              fullWidth
-                            />
-                          </>
-                        ) : null}
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={() => void loadHistory(selected, id)}
-                          style={styles.historyLink}
-                        >
-                          <Icon name="clock" size={14} color={pmsAdminColors.primary} />
-                          <AppText variant="caption" color={pmsAdminColors.primary}>Media review history</AppText>
-                        </Pressable>
-                      </>
-                    ) : (
-                      <AppText variant="caption" color={colors.red}>Media ID is missing; this item cannot be reviewed.</AppText>
-                    )}
-                  </View>
-                </Card>
-              );
-            }) : (
-              <Card style={styles.noMediaCard}>
-                <Icon name="image" size={22} color={colors.muted} />
-                <AppText variant="caption" color={colors.muted}>No media attached to this listing.</AppText>
-              </Card>
-            )}
-
-            <View style={styles.sectionHeader}>
-              <AppText variant="h3" color={colors.text}>Overall review</AppText>
-              <Pressable onPress={() => void loadHistory(selected)} style={styles.historyLink}>
-                <Icon name="clock" size={14} color={pmsAdminColors.primary} />
-                <AppText variant="caption" color={pmsAdminColors.primary}>Property history</AppText>
-              </Pressable>
-            </View>
-            <TextInput
-              value={overallNote}
-              onChangeText={setOverallNote}
-              placeholder="Add review feedback for the owner or agent"
-              placeholderTextColor="#8A96A8"
-              style={[styles.input, styles.overallNote]}
-              multiline
-            />
-            <View style={styles.reviewActions}>
-              <Button
-                label={reviewSaving ? 'Submitting…' : 'Verify property'}
-                onPress={() => void submitReview('VERIFIED')}
-                loading={reviewSaving}
-                disabled={reviewSaving}
-                fullWidth={false}
-                style={styles.reviewActionButton}
-              />
-              <Button
-                label={reviewSaving ? 'Submitting…' : 'Request changes'}
-                variant="outline"
-                textColor={colors.red}
-                onPress={() => void submitReview('CHANGE_REQUESTED')}
-                loading={reviewSaving}
-                disabled={reviewSaving}
-                fullWidth={false}
-                style={styles.reviewActionButton}
-              />
-            </View>
-            {reviewError ? (
-              <AppText variant="caption" color={colors.red} style={styles.reviewError}>
-                {reviewError}
-              </AppText>
-            ) : null}
-            <AppText variant="caption" color={colors.muted} style={styles.workflowHint}>
-              Verification does not publish a listing. An administrator must approve and publish it separately.
-            </AppText>
-
-            {historyLoading ? (
-              <ActivityIndicator color={pmsAdminColors.primary} style={styles.historyLoading} />
-            ) : historyError ? (
-              <AppText variant="caption" color={colors.red}>{historyError}</AppText>
-            ) : history.length ? (
-              <Card style={styles.historyCard}>
-                <AppText variant="label" color={colors.text}>Review history</AppText>
-                {history.map((entry, index) => (
-                  <View key={String(entry.id ?? index)} style={styles.historyEntry}>
-                    <View style={styles.historyDot} />
-                    <View style={styles.historyCopy}>
-                      <AppText variant="caption" color={colors.text}>{historyText(entry)}</AppText>
-                      {entry.note ? <AppText variant="caption" color={colors.muted}>{entry.note}</AppText> : null}
-                    </View>
-                  </View>
-                ))}
-              </Card>
-            ) : null}
-          </ScrollView>
-        ) : null}
-      </Modal>
-    </Screen>
-  );
-}
-
-function SummaryCard({ label, value }: { label: string; value: number }) {
-  return (
-    <View style={styles.summaryCard}>
-      <AppText variant="h2" color={pmsAdminColors.primary}>{value}</AppText>
-      <AppText variant="caption" color={colors.muted}>{label}</AppText>
-    </View>
-  );
-}
-
-function FilterTab({
-  label,
-  active,
-  onPress,
-  compact = false,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-  compact?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      style={[
-        styles.filterTab,
-        compact && styles.compactFilterTab,
-        active && styles.filterTabActive,
-      ]}
-    >
-      <AppText
-        variant="caption"
-        color={active ? '#FFFFFF' : colors.muted}
-        style={styles.filterTabLabel}
-      >
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
-
-function PropertyCard({
-  record,
-  actionLabel,
-  onPress,
-  loading = false,
-}: {
-  record: PropertyReviewRecord;
-  actionLabel: string;
-  onPress: () => void;
-  loading?: boolean;
-}) {
-  const cover = getCoverImageMedia(recordMedia(record));
-  const uri = cover ? mediaUri(cover) : '';
-  return (
-    <Card style={styles.propertyCard}>
-      <View style={styles.propertyTop}>
-        {uri ? (
-          <PropertyMediaSlide
-            uri={uri}
-            isVideo={isVideoMedia(cover)}
-            aspectRatio={1}
-            isActive={false}
-            style={styles.coverImage}
-          />
-        ) : (
-          <View style={styles.coverPlaceholder}>
-            <Icon name="home" size={23} color={pmsAdminColors.primary} />
-          </View>
-        )}
-        <View style={styles.propertyCopy}>
-          <View style={styles.propertyTitleLine}>
-            <AppText variant="h3" color={colors.text} numberOfLines={2} style={styles.propertyTitle}>
-              {recordTitle(record)}
-            </AppText>
-            <StatusPill label={recordType(record) ?? 'TYPE UNKNOWN'} />
-          </View>
-          <AppText variant="caption" color={colors.muted}>
-            {recordLocation(record) || 'Location not provided'}
-          </AppText>
-          <AppText variant="caption" color={colors.muted}>
-            Property #{recordId(record) || '—'} · {recordMedia(record).length} media item(s)
-          </AppText>
-          <AppText variant="caption" color={colors.muted} numberOfLines={1}>
-            {String(record.providerName ?? record.ownerName ?? record.agentName ?? 'Provider not specified')}
-          </AppText>
-        </View>
-      </View>
-      <View style={styles.propertyStatusRow}>
-        <StatusPill label={`Approval: ${statusOf(record)}`} />
-        <StatusPill label={isVerified(record) ? 'Verified' : 'Awaiting verification'} />
-      </View>
-      <Button
-        label={actionLabel}
-        onPress={onPress}
-        loading={loading}
-        disabled={loading}
-        fullWidth
-        style={styles.cardAction}
-      />
-    </Card>
-  );
-}
-
-function StatusPill({ label }: { label: string }) {
-  const normalized = label.toUpperCase();
-  const success = normalized.includes('APPROVED') || normalized.includes('VERIFIED') || normalized.includes('PUBLISHED');
-  const danger = normalized.includes('REPLACE') || normalized.includes('REJECTED') || normalized.includes('CHANGE');
-  return (
-    <View style={[
-      styles.statusPill,
-      success ? styles.statusSuccess : danger ? styles.statusDanger : styles.statusPending,
-    ]}>
-      <AppText variant="caption" color={success ? colors.green : danger ? colors.red : colors.amber} style={styles.statusLabel}>
-        {label}
-      </AppText>
-    </View>
-  );
-}
-
-function InfoLine({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.infoLine}>
-      <AppText variant="caption" color={colors.muted} style={styles.infoLabel}>{label}</AppText>
-      <AppText variant="caption" color={colors.text} style={styles.infoValue}>{value}</AppText>
-    </View>
-  );
-}
-
-function DecisionButton({
-  label,
-  selected,
-  onPress,
-  danger = false,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-  danger?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[
-        styles.decisionButton,
-        danger ? styles.decisionDanger : styles.decisionApprove,
-        selected && (danger ? styles.decisionDangerSelected : styles.decisionApproveSelected),
-      ]}
-    >
-      <AppText
-        variant="caption"
-        color={selected ? '#FFFFFF' : danger ? colors.red : colors.green}
-        style={styles.decisionLabel}
-      >
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
-
-function ErrorMessage({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <Card style={styles.errorCard}>
-      <Icon name="alert" size={20} color={colors.red} />
-      <AppText variant="caption" color={colors.red} style={styles.errorText}>{message}</AppText>
-      <Button label="Retry" variant="outline" onPress={onRetry} fullWidth={false} />
-    </Card>
-  );
-}
-
 const styles = StyleSheet.create({
-  accessCard: { alignItems: 'center', gap: 12, marginTop: 24, padding: 22 },
-  hero: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
-  heroIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: pmsAdminColors.primary,
-  },
-  heroCopy: { flex: 1, gap: 4 },
-  summaryRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
-  summaryCard: {
-    flex: 1,
-    padding: 14,
-    gap: 4,
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  header: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
   },
-  tabRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  filterTab: {
-    flex: 1,
-    minHeight: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: '#FFFFFF',
-  },
-  compactFilterTab: { flex: 0, minHeight: 34, paddingHorizontal: 14 },
-  filterTabActive: { backgroundColor: pmsAdminColors.primary, borderColor: pmsAdminColors.primary },
-  filterTabLabel: { fontWeight: '700' },
-  notice: {
+  backLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  refreshBtn: {
     flexDirection: 'row',
-    gap: 8,
-    alignItems: 'flex-start',
-    padding: 12,
-    marginBottom: 12,
-    borderRadius: 11,
-    backgroundColor: colors.greenBg,
-  },
-  warningNotice: { backgroundColor: colors.amberBg },
-  noticeText: { flex: 1 },
-  loading: { alignItems: 'center', gap: 10, paddingVertical: 28 },
-  propertyCard: { gap: 13, marginBottom: 12, padding: 14 },
-  propertyTop: { flexDirection: 'row', gap: 12 },
-  coverImage: { width: 86, height: 86, borderRadius: 12, overflow: 'hidden' },
-  coverPlaceholder: {
-    width: 86,
-    height: 86,
-    borderRadius: 12,
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.blueBg,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
   },
-  propertyCopy: { flex: 1, gap: 5, justifyContent: 'center' },
-  propertyTitleLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  propertyTitle: { flex: 1 },
-  propertyStatusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  statusPill: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 },
-  statusSuccess: { backgroundColor: colors.greenBg },
-  statusPending: { backgroundColor: colors.amberBg },
-  statusDanger: { backgroundColor: colors.redBg },
-  statusLabel: { fontWeight: '700', fontSize: 10 },
-  cardAction: { minHeight: 42 },
-  errorCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 14 },
-  errorText: { flex: 1 },
-  modal: { flex: 1, backgroundColor: colors.background },
-  modalContent: { padding: 18, paddingTop: 24, paddingBottom: 36 },
-  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 16 },
-  modalTitleWrap: { flex: 1, gap: 4 },
-  closeButton: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  detailCard: { gap: 10, padding: 14, marginBottom: 18 },
-  infoLine: { flexDirection: 'row', gap: 10 },
-  infoLabel: { width: 76 },
-  infoValue: { flex: 1 },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 },
-  mediaCard: { padding: 10, marginBottom: 10 },
-  mediaPreview: { width: '100%', borderRadius: 10, overflow: 'hidden', backgroundColor: '#101828' },
-  missingMedia: { height: 130, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#EEF2F7', borderRadius: 10 },
-  mediaInfo: { gap: 10, paddingTop: 10 },
-  mediaHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  mediaName: { flex: 1 },
-  decisionRow: { flexDirection: 'row', gap: 8 },
-  decisionButton: { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 9, borderWidth: 1 },
-  decisionApprove: { borderColor: '#B8E5CA', backgroundColor: colors.greenBg },
-  decisionApproveSelected: { borderColor: colors.green, backgroundColor: colors.green },
-  decisionDanger: { borderColor: '#F3C1C1', backgroundColor: colors.redBg },
-  decisionDangerSelected: { borderColor: colors.red, backgroundColor: colors.red },
-  decisionLabel: { fontWeight: '700', textAlign: 'center' },
-  input: { minHeight: 42, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: '#FFFFFF', color: colors.text, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-  historyLink: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start' },
-  noMediaCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 16, marginBottom: 16 },
-  overallNote: { minHeight: 84, textAlignVertical: 'top', marginBottom: 12 },
-  reviewActions: { flexDirection: 'row', gap: 8 },
-  reviewActionButton: { flex: 1 },
-  reviewError: { marginTop: 10 },
-  workflowHint: { marginTop: 10, marginBottom: 14 },
-  historyCard: { gap: 10, padding: 14, marginTop: 10 },
-  historyEntry: { flexDirection: 'row', gap: 9, paddingTop: 9, borderTopWidth: 1, borderTopColor: colors.border },
-  historyDot: { width: 8, height: 8, borderRadius: 4, marginTop: 4, backgroundColor: pmsAdminColors.primary },
-  historyCopy: { flex: 1, gap: 3 },
-  historyLoading: { marginVertical: 14 },
+  searchSection: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 42,
+    backgroundColor: '#F8FAFC',
+  },
+  searchInput: { flex: 1, fontSize: 13, color: '#0F172A' },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  metaBlock: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  metaLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5, marginBottom: 2 },
+  cardFooter: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  durationPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  viewHistoryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#2563EB',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '82%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  timelineItem: {
+    borderLeftWidth: 2,
+    borderLeftColor: '#2563EB',
+    paddingLeft: 12,
+    paddingVertical: 6,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+  },
+  timelineHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  mediaBadge: {
+    backgroundColor: '#F3E8FF',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
 });

@@ -108,13 +108,13 @@ describe('customerActivity API', () => {
   });
 
   test('session-scoped calls ignore null/undefined/invalid IDs without hitting HTTP', async () => {
-    await updateCustomerSearch(null, { keyword: 'test' });
-    await submitCustomerSearch(undefined, {});
+    await updateCustomerSearch(null as any, { keyword: 'test' });
+    await submitCustomerSearch(undefined as any, {});
     await heartbeatCustomerSearch('');
-    await endCustomerSearch(null);
-    await recordVisitModalEvent(null, { eventType: 'MODAL_OPENED' });
-    await heartbeatVisitModal(undefined);
-    await heartbeatPropertyViewActivity(null);
+    await endCustomerSearch(null as any);
+    await recordVisitModalEvent(null as any, { eventType: 'MODAL_OPENED' });
+    await heartbeatVisitModal(undefined as any);
+    await heartbeatPropertyViewActivity(null as any);
     await endPropertyViewActivity('[object Object]');
 
     expect(http.post).not.toHaveBeenCalled();

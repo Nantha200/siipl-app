@@ -835,7 +835,7 @@ export function PropertyDashboardScreen() {
                     Post Listing
                   </AppText>
                   <AppText variant="caption" color="#475569" style={styles.catCountText} numberOfLines={1}>
-                    List Rent / Lease
+                    List Lease Property
                   </AppText>
                 </View>
                 <View style={styles.catFooterRow}>

@@ -79,17 +79,7 @@ export function PropertyPostHubScreen() {
               <Icon name="chevronRight" size={14} color={colors.primary} />
             </View>
           </Card>
-        ) : session?.user?.role === 'CUSTOMER' ? (
-          <Card style={styles.authPromptCard}>
-            <View style={styles.authPromptRow}>
-              <View style={styles.authPromptIconCircle}>
-                <Icon name="check" size={18} color={colors.primary} />
-              </View>
-
-
-            </View>
-          </Card>
-        ) : (
+        ) : session?.user?.role === 'CUSTOMER' ? null : (
           <Card
             style={styles.authPromptCard}
             onPress={() => nav.navigate('OwnerLogin', { returnScreen: 'Tabs' })}>

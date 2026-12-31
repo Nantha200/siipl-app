@@ -14,7 +14,7 @@ export const UNIFIED_PROPERTY_TYPES = [
   'Independent House',
   'Villa',
   'Flat',
-  'Studio',
+  'Standalone Rental Property',
   'Other',
 ] as const;
 

@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { launchCamera, launchImageLibrary, type Asset } from 'react-native-image-picker';
+import { WebView } from 'react-native-webview';
 import { sessionStore } from '../api/auth';
 import { submitRentalProperty, uploadSubmissionMedia } from '../api/rent';
 import { AppText, Button, Card, Icon, Screen, TextField } from '../components';
@@ -94,6 +95,29 @@ export function RentalSubmitScreen() {
   const [videoUrls, setVideoUrls] = useState<Array<{ uri: string; name: string; type: string }>>([]);
   const [mediaUploadFailureCount, setMediaUploadFailureCount] = useState(0);
   const [ownerConfirmed, setOwnerConfirmed] = useState(false);
+  const [mapQuery, setMapQuery] = useState('');
+  const [activeMapQuery, setActiveMapQuery] = useState('');
+
+  const resolvedMapQuery =
+    activeMapQuery.trim() ||
+    mapQuery.trim() ||
+    [prop.fullAddress, prop.area, prop.city, prop.state, prop.pincode]
+      .filter(Boolean)
+      .join(', ') ||
+    'Bengaluru, Karnataka';
+
+  const handleOpenMapSearch = useCallback(() => {
+    const query =
+      mapQuery.trim() ||
+      [prop.fullAddress, prop.area, prop.city, prop.state, prop.pincode]
+        .filter(Boolean)
+        .join(', ');
+    if (!query) {
+      Alert.alert('Enter Location', 'Please enter an address, area, or city to search on the map.');
+      return;
+    }
+    setActiveMapQuery(query);
+  }, [mapQuery, prop.fullAddress, prop.area, prop.city, prop.state, prop.pincode]);
 
   const [errors, setErrors] = useState<FieldErrors>({});
 
@@ -636,21 +660,12 @@ export function RentalSubmitScreen() {
             Property Type <AppText color={colors.error}>*</AppText>
           </AppText>
           <View style={{ flexDirection: 'row', gap: 10, marginBottom: spacing.md }}>
-            {(['LEASE', 'RENT'] as const).map(lt => {
-              const active = provider.lookingFor === lt;
-              return (
-                <Pressable
-                  key={lt}
-                  style={[styles.chip, { flex: 1, alignItems: 'center', paddingVertical: 10 }, active && styles.chipActive]}
-                  onPress={() => setProvider(p => ({ ...p, lookingFor: lt }))}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}>
-                  <AppText variant="caption" color={active ? colors.white : colors.body} style={[styles.chipText, { fontWeight: '700' }]}>
-                    {lt === 'LEASE' ? 'Lease' : 'Rent'}
-                  </AppText>
-                </Pressable>
-              );
-            })}
+            <View
+              style={[styles.chip, { flex: 1, alignItems: 'center', paddingVertical: 10 }, styles.chipActive]}>
+              <AppText variant="caption" color={colors.white} style={[styles.chipText, { fontWeight: '700' }]}>
+                Lease
+              </AppText>
+            </View>
           </View>
 
           <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
@@ -812,6 +827,67 @@ export function RentalSubmitScreen() {
               );
             })}
           </ScrollView>
+
+          <View style={{ marginTop: spacing.md }}>
+            <AppText variant="label" color={colors.body} style={styles.fieldLabel}>
+              Set property location on map{' '}
+              <AppText variant="caption" color={colors.muted}>(optional)</AppText>
+            </AppText>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <TextField
+                  label=""
+                  placeholder="Enter street, area, or landmark"
+                  value={mapQuery}
+                  onChangeText={setMapQuery}
+                  returnKeyType="search"
+                  onSubmitEditing={handleOpenMapSearch}
+                />
+              </View>
+              <Pressable
+                onPress={handleOpenMapSearch}
+                accessibilityRole="button"
+                accessibilityLabel="Search location on map"
+                style={{
+                  marginTop: -12,
+                  paddingHorizontal: 14,
+                  height: 46,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.white,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}>
+                <AppText variant="label" color={colors.ink} style={{ fontWeight: '700' }}>
+                  Search
+                </AppText>
+              </Pressable>
+            </View>
+            <View
+              style={{
+                marginTop: 8,
+                height: 220,
+                borderRadius: 12,
+                overflow: 'hidden',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                backgroundColor: '#EEF2F6',
+              }}>
+              <WebView
+                key={resolvedMapQuery}
+                originWhitelist={['*']}
+                source={{
+                  html: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0"/><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;}</style></head><body><iframe src="https://maps.google.com/maps?q=${encodeURIComponent(resolvedMapQuery)}&t=&z=14&ie=UTF8&iwloc=&output=embed" loading="lazy" allowfullscreen></iframe></body></html>`,
+                }}
+                style={{ flex: 1 }}
+                javaScriptEnabled
+                domStorageEnabled
+                nestedScrollEnabled
+                startInLoadingState
+              />
+            </View>
+          </View>
         </Card>
 
         {/* Form Section 3: Pricing & Terms */}
@@ -821,7 +897,7 @@ export function RentalSubmitScreen() {
               <Icon name="calculator" size={16} color={colors.primary} />
             </View>
             <AppText variant="h3" color={colors.ink} style={styles.sectionTitle}>
-              3. Pricing & Terms ({isRent ? 'Rent' : 'Lease'})
+              3. Pricing & Terms (Lease)
             </AppText>
           </View>
 
