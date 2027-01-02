@@ -105,6 +105,17 @@ function formatTimestamp(raw?: string): string {
   });
 }
 
+function getPropertyStatus(prop: any): string {
+  if (prop?.published === true) return 'PUBLISHED';
+  if (prop?.approvalStatus && String(prop.approvalStatus).trim()) {
+    return String(prop.approvalStatus).replace(/_/g, ' ').toUpperCase();
+  }
+  if (prop?.verified === true) return 'VERIFIED';
+  if (prop?.submittedForVerification === true) return 'SUBMITTED FOR VERIFICATION';
+  const fallback = prop?.publicationStatus ?? prop?.verificationStatus ?? prop?.status;
+  return fallback ? String(fallback).replace(/_/g, ' ').toUpperCase() : 'PENDING';
+}
+
 function getStatusColors(status: string): { bg: string; text: string } {
   const s = status.toUpperCase();
   if (s === 'PUBLISHED' || s === 'APPROVED' || s === 'VERIFIED') {
@@ -141,8 +152,8 @@ export function AdminPropertyReviewTrackerScreen() {
     try {
       const [historyRes, rentRes, leaseRes] = await Promise.allSettled([
         apiGet<unknown>('/admin/property-review-history'),
-        getPmsAdminRecords('rent'),
-        getPmsAdminRecords('lease'),
+        apiGet<unknown>('/admin/properties/rent?page=0&size=100'),
+        apiGet<unknown>('/admin/properties/lease?page=0&size=100'),
       ]);
 
       const historyList: HistoryEvent[] =
@@ -161,7 +172,7 @@ export function AdminPropertyReviewTrackerScreen() {
 
       const addProperties = (list: any[], type: 'RENT' | 'LEASE') => {
         list.forEach(prop => {
-          const pid = String(prop?.propertyId ?? prop?.id ?? '').trim();
+          const pid = String(prop?.id ?? prop?.propertyId ?? prop?.property_id ?? '').trim();
           if (!pid) return;
           const evs = (eventsByProp.get(pid) ?? [])
             .slice()
@@ -178,16 +189,18 @@ export function AdminPropertyReviewTrackerScreen() {
             totalDurationMs = 0;
           }
           const location = [prop?.area, prop?.city].filter(Boolean).join(', ');
-          const rawStatus = String(
-            prop?.publicationStatus ?? prop?.verificationStatus ?? prop?.status ?? 'PENDING',
-          )
-            .replace(/_/g, ' ')
-            .toUpperCase();
+          const rawStatus = getPropertyStatus(prop);
           merged.set(`${type}-${pid}`, {
             key: `${type}-${pid}`,
             propertyId: pid,
             propertyType: type,
-            title: String(prop?.propertyTitle ?? prop?.title ?? prop?.name ?? `Property #${pid}`),
+            title: String(
+              prop?.propertyTitle ||
+                prop?.propertyName ||
+                prop?.title ||
+                prop?.name ||
+                `Property #${pid}`,
+            ),
             location,
             status: rawStatus,
             officers,
@@ -200,33 +213,15 @@ export function AdminPropertyReviewTrackerScreen() {
       if (rentRes.status === 'fulfilled') addProperties(toArray(rentRes.value), 'RENT');
       if (leaseRes.status === 'fulfilled') addProperties(toArray(leaseRes.value), 'LEASE');
 
-      eventsByProp.forEach((evs, pid) => {
-        const exists = Array.from(merged.values()).some(r => r.propertyId === pid);
-        if (!exists) {
-          const sorted = evs.slice().sort((a, b) => getEventTime(a) - getEventTime(b));
-          const officers = Array.from(new Set(sorted.map(getEventOfficer).filter(Boolean)));
-          let totalDurationMs: number | null = null;
-          if (sorted.length >= 2) {
-            const first = getEventTime(sorted[0]);
-            const last = getEventTime(sorted[sorted.length - 1]);
-            if (first > 0 && last >= first) totalDurationMs = last - first;
-          } else if (sorted.length === 1) {
-            totalDurationMs = 0;
-          }
-          const lastEv = sorted[sorted.length - 1];
-          merged.set(`PROPERTY-${pid}`, {
-            key: `PROPERTY-${pid}`,
-            propertyId: pid,
-            propertyType: 'PROPERTY',
-            title: `Property #${pid}`,
-            location: '',
-            status: String(lastEv?.newStatus ?? lastEv?.status ?? 'PENDING').replace(/_/g, ' ').toUpperCase(),
-            officers,
-            events: sorted,
-            totalDurationMs,
-          });
-        }
-      });
+      // Fallback only if both property APIs returned empty
+      if (merged.size === 0) {
+        const [fallbackRent, fallbackLease] = await Promise.allSettled([
+          getPmsAdminRecords('rent'),
+          getPmsAdminRecords('lease'),
+        ]);
+        if (fallbackRent.status === 'fulfilled') addProperties(toArray(fallbackRent.value), 'RENT');
+        if (fallbackLease.status === 'fulfilled') addProperties(toArray(fallbackLease.value), 'LEASE');
+      }
 
       const sortedRows = Array.from(merged.values()).sort(
         (a, b) => Number(b.propertyId || 0) - Number(a.propertyId || 0),
@@ -264,35 +259,74 @@ export function AdminPropertyReviewTrackerScreen() {
       title="Access Restricted"
       message="You do not have permission to view the Property Review Tracker.">
       <View style={styles.container}>
-        {/* Top Website-Style Header */}
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => navigation.goBack()}
-            style={styles.backLink}
-            accessibilityRole="button">
-            <Icon name="chevronLeft" size={16} color="#475569" />
-            <AppText variant="caption" color="#475569" style={{ fontWeight: '600' }}>
-              Back to Properties
-            </AppText>
-          </Pressable>
-          <View style={styles.headerRow}>
-            <View style={{ flex: 1 }}>
-              <AppText variant="h2" color="#0F172A" style={{ fontWeight: '800' }}>
-                Properties
-              </AppText>
-              <AppText variant="caption" color="#64748B" style={{ marginTop: 2 }}>
-                Property-wise officer activity, status and total review duration
-              </AppText>
-            </View>
+        {/* Unified Curved Navy Header */}
+        <View
+          style={{
+            backgroundColor: '#17365D',
+            paddingTop: Math.max(insets.top, 28) + 8,
+            paddingBottom: 16,
+            paddingHorizontal: 16,
+            borderBottomLeftRadius: 24,
+            borderBottomRightRadius: 24,
+          }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Pressable
-              onPress={() => loadData(true)}
-              style={styles.refreshBtn}
-              accessibilityRole="button">
-              <Icon name="refresh" size={14} color="#0F172A" />
-              <AppText variant="caption" color="#0F172A" style={{ fontWeight: '700' }}>
-                Refresh
+              onPress={() => navigation.goBack()}
+              hitSlop={8}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 999,
+                backgroundColor: 'rgba(255,255,255,0.16)',
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Go back">
+              <Icon name="chevronLeft" size={16} color="#FFFFFF" />
+              <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700', fontSize: 13 }}>
+                Back
               </AppText>
             </Pressable>
+            <Pressable
+              onPress={() => loadData(true)}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                backgroundColor: '#FFFFFF',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh property review tracker">
+              <Icon name="refresh" size={16} color="#0F172A" />
+            </Pressable>
+          </View>
+          <View style={{ marginTop: 12 }}>
+            <AppText
+              variant="caption"
+              color="#CBD5E1"
+              style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.9 }}>
+              REVIEW TRACKER
+            </AppText>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+              <AppText variant="h2" color="#FFFFFF" style={{ fontWeight: '800' }}>
+                Property Review Tracker
+              </AppText>
+              <View
+                style={{
+                  backgroundColor: 'rgba(255,255,255,0.18)',
+                  paddingHorizontal: 9,
+                  paddingVertical: 2,
+                  borderRadius: 999,
+                }}>
+                <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '800', fontSize: 12 }}>
+                  {filteredRows.length}
+                </AppText>
+              </View>
+            </View>
           </View>
         </View>
 
@@ -405,7 +439,7 @@ export function AdminPropertyReviewTrackerScreen() {
                         style={styles.viewHistoryBtn}
                         accessibilityRole="button">
                         <Icon name="eye" size={13} color="#FFFFFF" />
-                        <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '700' }}>
+                        <AppText variant="caption" color="#FFFFFF" numberOfLines={1} style={{ fontWeight: '700' }}>
                           View History
                         </AppText>
                       </Pressable>
@@ -705,7 +739,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: '#2563EB',
+    backgroundColor: '#940106',
   },
   modalBackdrop: {
     flex: 1,

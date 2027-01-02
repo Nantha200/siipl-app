@@ -298,12 +298,26 @@ export async function getPmsAdminRecords<T = Record<string, unknown>>(
   module: PmsAdminModule,
   params?: Record<string, unknown>,
 ): Promise<T[]> {
-  if (module === 'interests' && cleanRole(sessionStore.getUser()?.role) !== 'ADMIN') {
-    throw new ApiError(
-      'client',
-      'Only administrators can view all property interests.',
-      403,
-    );
+  if (module === 'interests') {
+    const role = cleanRole(sessionStore.getUser()?.role);
+    if (role !== 'ADMIN' && role !== 'COMPANY_REAL_ESTATE_AGENT' && role !== 'PMS_ADMIN' && role !== 'STAFF') {
+      throw new ApiError(
+        'client',
+        'Only administrators and assigned agents can view property interests.',
+        403,
+      );
+    }
+    if (role === 'ADMIN') {
+      return requestList<T>(LIST_ENDPOINTS.interests, 'property interests', params);
+    }
+    try {
+      return await requestList<T>(LIST_ENDPOINTS.interests, 'property interests', params);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        return requestList<T>('/property-interests/my-followups', 'my follow-ups', params);
+      }
+      throw err;
+    }
   }
   if (module === 'invitations') {
     requirePmsRole(
@@ -2008,10 +2022,16 @@ export async function getPmsPropertyInterestHistory(
   interestId: Id,
 ): Promise<unknown[]> {
   const role = cleanRole(sessionStore.getUser()?.role);
-  if (role !== 'STAFF' && role !== 'PMS_ADMIN' && role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+  if (
+    role !== 'STAFF' &&
+    role !== 'PMS_ADMIN' &&
+    role !== 'ADMIN' &&
+    role !== 'SUPER_ADMIN' &&
+    role !== 'COMPANY_REAL_ESTATE_AGENT'
+  ) {
     throw new ApiError(
       'client',
-      'Only PMS admins and staff can view property interest history.',
+      'Only authorized administrators, agents, and staff can view property interest history.',
       403,
     );
   }
@@ -2026,10 +2046,16 @@ export async function addPmsPropertyInterestFollowup(
   payload: { status: string; note: string; nextFollowupAt?: string },
 ): Promise<unknown> {
   const role = cleanRole(sessionStore.getUser()?.role);
-  if (role !== 'STAFF' && role !== 'PMS_ADMIN' && role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+  if (
+    role !== 'STAFF' &&
+    role !== 'PMS_ADMIN' &&
+    role !== 'ADMIN' &&
+    role !== 'SUPER_ADMIN' &&
+    role !== 'COMPANY_REAL_ESTATE_AGENT'
+  ) {
     throw new ApiError(
       'client',
-      'Only PMS admins and staff can add a property interest follow-up.',
+      'Only authorized administrators, agents, and staff can add a property interest follow-up.',
       403,
     );
   }

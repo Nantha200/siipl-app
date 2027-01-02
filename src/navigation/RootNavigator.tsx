@@ -172,7 +172,7 @@ export function RootNavigator() {
             const resolvedTitle =
               SCREENS[name].headerTitle?.(route.params) ?? SCREENS[name].title;
             return {
-              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits' && name !== 'RentalSubmit' && name !== 'AdminProperties' && name !== 'AdminCustomerViewingTracker' && name !== 'AdminStaff' && name !== 'AdminVisits',
+              headerShown: name !== 'Onboarding' && name !== 'Legal' && name !== 'MyTenancy' && name !== 'SiteVisit' && name !== 'Testimonials' && name !== 'Enquiry' && name !== 'RentDetail' && name !== 'MyVisits' && name !== 'RentalSubmit' && name !== 'AdminProperties' && name !== 'AdminPropertyReviewTracker' && name !== 'AdminCustomerViewingTracker' && name !== 'AdminStaff' && name !== 'AdminVisits',
               title: resolvedTitle,
               ...(isAdminNavyHeader
                 ? {

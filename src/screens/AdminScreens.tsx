@@ -2922,7 +2922,13 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
   };
 
   useEffect(() => {
-    if (module?.name !== 'AdminInterests' || !canAccessModule || !isAdmin) return;
+    if (
+      module?.name !== 'AdminInterests' ||
+      !canAccessModule ||
+      (!isAdmin && currentRole !== 'COMPANY_REAL_ESTATE_AGENT')
+    ) {
+      return;
+    }
     let active = true;
     setInterestStaffLoading(true);
     getPmsAdminRecords('staff')
@@ -10098,6 +10104,24 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                               />
                             );
                           })() : null}
+                          {(isAdmin ||
+                            (currentRole === 'COMPANY_REAL_ESTATE_AGENT' &&
+                              Boolean(info.assignedStaffId) &&
+                              String(info.assignedStaffId) === String(sessionStore.getUser()?.id ?? ''))) ? (
+                            <Button
+                              label="Follow-up"
+                              variant="primary"
+                              fullWidth={false}
+                              style={{
+                                paddingVertical: 6,
+                                paddingHorizontal: 10,
+                                backgroundColor: '#940106',
+                                borderColor: '#940106',
+                              }}
+                              textColor="#FFFFFF"
+                              onPress={() => openInterestDetail(record)}
+                            />
+                          ) : null}
                           <Button
                             label={historyLoading && expandedHistoryId === String(recordId)
                               ? 'Loading…'

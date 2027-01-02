@@ -247,6 +247,7 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
         subtitle: 'Verify RENT/LEASE details, media, and publication',
         screen: 'AdminPropertyReviewTracker',
         icon: 'shield',
+        roles: ['ADMIN', 'COMPANY_FIELD_OFFICER', 'COMPANY_COMPLIANCE_OFFICER'],
       },
       {
         id: 'interested',
@@ -315,6 +316,7 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
   {
     id: 'agreements-forms',
     title: 'AGREEMENTS / FORMS',
+    roles: ['ADMIN', 'PMS_ADMIN', 'STAFF', 'COMPANY_COMPLIANCE_OFFICER'],
     items: [
       {
         id: 'agreements-forms-entry',
@@ -356,13 +358,11 @@ const AGENT_ALLOWED_SCREENS = new Set<string>([
   'AdminProperties',
   'AdminRent',
   'AdminLease',
-  'AdminPropertyReviewTracker',
   'AdminInterests',
   'AdminEnquiries',
   'AdminRentEnquiries',
   'AdminLeaseEnquiries',
   'AdminVisits',
-  'AdminAgreements',
   'AdminSettings',
 ]);
 
