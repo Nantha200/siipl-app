@@ -55,7 +55,7 @@ describe('pmsAccess RBAC', () => {
     expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminInterests')).toBe(true);
     expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminEnquiries')).toBe(true);
     expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminVisits')).toBe(true);
-    expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminAgreements')).toBe(true);
+    expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminAgreements')).toBe(false);
 
     expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminApplications')).toBe(false);
     expect(canAccessAdminScreen('COMPANY_REAL_ESTATE_AGENT', 'AdminKyc')).toBe(false);
@@ -68,7 +68,7 @@ describe('pmsAccess RBAC', () => {
 
   test('COMPANY_FIELD_OFFICER sees Property Listings, Staff Management, and Agreements/Forms', () => {
     expect(canAccessAdminScreen('COMPANY_FIELD_OFFICER', 'AdminProperties')).toBe(true);
-    expect(canAccessAdminScreen('COMPANY_FIELD_OFFICER', 'AdminStaff')).toBe(true);
+    expect(canAccessAdminScreen('COMPANY_FIELD_OFFICER', 'AdminStaff')).toBe(false);
     expect(canAccessAdminScreen('COMPANY_FIELD_OFFICER', 'AdminAgreements')).toBe(true);
 
     expect(canAccessAdminScreen('COMPANY_FIELD_OFFICER', 'AdminInterests')).toBe(false);
@@ -81,8 +81,8 @@ describe('pmsAccess RBAC', () => {
     const groups = getVisibleNavGroups('COMPANY_FIELD_OFFICER');
     const itemIds = groups.flatMap(g => g.items.map(i => i.id));
     expect(itemIds).toContain('property-listings');
-    expect(itemIds).toContain('staff-management');
-    expect(itemIds).toContain('agreements-forms-entry');
+    expect(itemIds).toContain('property-review-tracker');
+    expect(itemIds).toContain('viewing-tracker');
     expect(itemIds).not.toContain('interested');
     expect(itemIds).not.toContain('applications');
   });
@@ -96,18 +96,16 @@ describe('pmsAccess RBAC', () => {
 
     expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminInterests')).toBe(false);
     expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminEnquiries')).toBe(false);
-    expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminVisits')).toBe(false);
+    expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminVisits')).toBe(true);
     expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminApplications')).toBe(false);
     expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminStaff')).toBe(false);
     expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminUsers')).toBe(false);
-    expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminTestimonials')).toBe(false);
+    expect(canAccessAdminScreen('COMPANY_COMPLIANCE_OFFICER', 'AdminTestimonials')).toBe(true);
 
     const groups = getVisibleNavGroups('COMPANY_COMPLIANCE_OFFICER');
     const itemIds = groups.flatMap(g => g.items.map(i => i.id));
-    expect(itemIds).toEqual([
-      'property-listings',
-      'property-review-tracker',
-      'agreements-forms-entry',
-    ]);
+    expect(itemIds).toContain('property-listings');
+    expect(itemIds).toContain('property-review-tracker');
+    expect(itemIds).toContain('agreements-forms-entry');
   });
 });

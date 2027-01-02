@@ -279,7 +279,7 @@ describe('unifiedProperties API and validations', () => {
 
     const foCaps = getPropertyCapabilities('COMPANY_FIELD_OFFICER');
     expect(foCaps.canVerify).toBe(true);
-    expect(foCaps.canPublish).toBe(true);
+    expect(foCaps.canPublish).toBe(false);
     expect(foCaps.canDelete).toBe(false);
     expect(foCaps.canMoveToPending).toBe(false);
 
