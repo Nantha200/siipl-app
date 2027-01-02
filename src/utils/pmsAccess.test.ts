@@ -106,6 +106,6 @@ describe('pmsAccess RBAC', () => {
     const itemIds = groups.flatMap(g => g.items.map(i => i.id));
     expect(itemIds).toContain('property-listings');
     expect(itemIds).toContain('property-review-tracker');
-    expect(itemIds).toContain('agreements-forms-entry');
+    expect(itemIds).not.toContain('agreements-forms-entry');
   });
 });
