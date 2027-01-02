@@ -667,6 +667,11 @@ export function AdminFormsScreen() {
         const msg = err?.response?.data?.message || err?.message || 'Unable to load history.';
         Alert.alert('History Error', msg);
       }
+      if (recordId == null) {
+        setHistoryItems([]);
+        setHistoryOpen(true);
+        return;
+      }
       try {
         const res = await getPropertyOwnerInfoHistory(recordId);
         setHistoryItems(extractList(res));
