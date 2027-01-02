@@ -61,6 +61,7 @@ export type RootStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   PmsAdminTabs: NavigatorScreenParams<PmsAdminTabParamList> | undefined;
   PmsStaffTabs: NavigatorScreenParams<PmsStaffTabParamList> | undefined;
+  AdminForms: undefined;
 
   // Company / content
   About: { section?: 'OurStory' | 'OurTeam' } | undefined;

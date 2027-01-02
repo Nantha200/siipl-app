@@ -35,6 +35,7 @@ import {
 import { VisitManagementScreen } from '../screens/VisitManagementScreen';
 import { AdminUsersScreen } from '../screens/AdminUsersScreen';
 import { AdminCustomerViewingTrackerScreen } from '../screens/AdminCustomerViewingTrackerScreen';
+import { AdminFormsScreen } from '../screens/AdminFormsScreen';
 import { StaffManagementScreen } from '../screens/StaffManagementScreen';
 import { AdminSettingsScreen } from '../screens/AdminSettingsScreen';
 import { AdminPropertyReviewTrackerScreen } from '../screens/AdminPropertyReviewTrackerScreen';
@@ -393,6 +394,12 @@ export const SCREENS: Record<RootScreenName, ScreenMeta> = {
     web: '/tenant/agreements',
     stage: 6,
     component: AdminModuleScreen,
+  },
+  AdminForms: {
+    title: 'Agreements / Forms',
+    web: '/forms',
+    stage: 6,
+    component: AdminFormsScreen,
   },
   AdminPayments: {
     title: 'Tenant Payments',

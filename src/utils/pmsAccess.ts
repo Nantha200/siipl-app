@@ -316,14 +316,15 @@ export const ADMIN_NAV_GROUPS: readonly NavMenuGroup[] = [
   {
     id: 'agreements-forms',
     title: 'AGREEMENTS / FORMS',
-    roles: ['ADMIN', 'PMS_ADMIN', 'STAFF', 'COMPANY_COMPLIANCE_OFFICER'],
+    roles: ['ADMIN', 'COMPANY_REAL_ESTATE_AGENT', 'PMS_ADMIN', 'STAFF', 'COMPANY_COMPLIANCE_OFFICER'],
     items: [
       {
         id: 'agreements-forms-entry',
         title: 'Agreements / Forms',
-        subtitle: 'Compliance agreements & property forms',
-        screen: 'AdminAgreements',
+        subtitle: 'Owner, Tenant, PM Checklist & Subletting forms',
+        screen: 'AdminForms',
         icon: 'fileText',
+        roles: ['ADMIN', 'COMPANY_REAL_ESTATE_AGENT'],
       },
     ],
   },
@@ -363,6 +364,7 @@ const AGENT_ALLOWED_SCREENS = new Set<string>([
   'AdminRentEnquiries',
   'AdminLeaseEnquiries',
   'AdminVisits',
+  'AdminForms',
   'AdminSettings',
 ]);
 
