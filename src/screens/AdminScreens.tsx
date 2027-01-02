@@ -7280,7 +7280,7 @@ export function AdminModuleScreen({ moduleName }: { moduleName?: AdminModuleName
                             borderRadius: 999,
                           }}>
                           <AppText variant="caption" color="#FFFFFF" style={{ fontWeight: '800', fontSize: 12 }}>
-                            {records.length}
+                            {onboardingStageCounts.find(item => item.stage === 'ALL')?.count ?? 0}
                           </AppText>
                         </View>
                       </View>

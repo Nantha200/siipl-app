@@ -254,10 +254,7 @@ export function AdminPropertyReviewTrackerScreen() {
   }, [rows, search]);
 
   return (
-    <RoleGuard
-      allowed={canAccessAdminScreen(role, 'AdminPropertyReviewTracker')}
-      title="Access Restricted"
-      message="You do not have permission to view the Property Review Tracker.">
+    <RoleGuard screenName="AdminPropertyReviewTracker">
       <View style={styles.container}>
         {/* Unified Curved Navy Header */}
         <View
