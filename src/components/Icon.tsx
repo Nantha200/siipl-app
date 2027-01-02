@@ -299,7 +299,7 @@ export function Icon({ name, size = 24, color = '#000', fill = 'none', strokeWid
       strokeLinejoin="round"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      {PATHS[name].map((d, i) => (
+      {(PATHS[name] ?? []).map((d, i) => (
         <Path key={i} d={d} fill={isSolidBrand ? color : fill} />
       ))}
     </Svg>
