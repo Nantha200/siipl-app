@@ -2454,7 +2454,7 @@ export function AdminFormsScreen() {
                             paddingHorizontal: 12,
                           },
                         ]}>
-                        <Icon name="upload" size={13} color={THEME.ink} />
+                        <Icon name="fileText" size={13} color={THEME.ink} />
                         <AppText variant="caption" color={THEME.ink} style={{ fontWeight: '700' }}>
                           Attach Docs (PDF/Images)
                           {FORM3_DOC_REQUIRED.has(item.id) ? (
